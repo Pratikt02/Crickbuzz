@@ -1,0 +1,19 @@
+# Two instances: :3000 bowls, :3001 follows through Redis.
+services:
+  mongo: { image: "mongo:7", volumes: ["data:/data/db"] }
+  redis: { image: "redis:7-alpine" }
+  app1:
+    build: .
+    ports: ["3000:3000"]
+    environment: &env
+      MONGO_URI: mongodb://mongo:27017
+      REDIS_URL: redis://redis:6379
+      JWT_SECRET: ${JWT_SECRET:?set JWT_SECRET}
+      GROQ_API_KEY: ${GROQ_API_KEY:-}
+    depends_on: [mongo, redis]
+  app2:
+    build: .
+    ports: ["3001:3000"]
+    environment: { <<: *env, SIMULATOR: "off" }
+    depends_on: [app1]
+volumes: { data: {} }
