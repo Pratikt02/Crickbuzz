@@ -484,6 +484,11 @@ const ANSWER_INTENTS = [
   'batting_now',
   'bowling_now',
   'required',
+  'partnership',
+  'extras',
+  'best_over',
+  'over_runs',
+  'last_ball',
   'unsupported',
 ];
 
@@ -512,18 +517,41 @@ async function answerQuestion(question) {
     lowerQuestion.includes(name.toLowerCase()),
   );
 
-  let intent = await generateText(
+  let intent = null;
+  if (/last ball|latest ball|what happened.*ball|previous delivery/.test(lowerQuestion)) {
+    intent = 'last_ball';
+  } else if (/this over|current over|runs.*over/.test(lowerQuestion)) {
+    intent = 'over_runs';
+  } else if (/partnership|stand between/.test(lowerQuestion)) {
+    intent = 'partnership';
+  } else if (/extras|wides|no.?balls/.test(lowerQuestion)) {
+    intent = 'extras';
+  } else if (/highest scoring over|best over|most runs in.*over/.test(lowerQuestion)) {
+    intent = 'best_over';
+  }
+
+  if (!intent) intent = await generateText(
     `Classify a question about the current innings of a live cricket match. Reply with one word from: ${ANSWER_INTENTS}. Anything about predictions, the future, history, other matches, a specific over, or records is unsupported.`,
     question,
   );
 
   if (!ANSWER_INTENTS.includes(intent)) {
-    if (/will|predict|last|previous|\bover \d/.test(lowerQuestion)) {
+    if (/will|predict|previous|\bover \d/.test(lowerQuestion)) {
       intent = 'unsupported';
     } else if (/boundar|fours|sixes/.test(lowerQuestion)) {
       intent = 'boundaries';
     } else if (/need|required/.test(lowerQuestion)) {
       intent = 'required';
+    } else if (/partnership|stand between/.test(lowerQuestion)) {
+      intent = 'partnership';
+    } else if (/last ball|latest ball|what happened.*ball/.test(lowerQuestion)) {
+      intent = 'last_ball';
+    } else if (/this over|current over|runs.*over/.test(lowerQuestion)) {
+      intent = 'over_runs';
+    } else if (/extras|wides|no.?balls/.test(lowerQuestion)) {
+      intent = 'extras';
+    } else if (/highest scoring over|best over|most runs in.*over/.test(lowerQuestion)) {
+      intent = 'best_over';
     } else if (/batting|on strike|at the crease/.test(lowerQuestion)) {
       intent = 'batting_now';
     } else if (/bowling now|who is bowling|current bowler/.test(lowerQuestion)) {
@@ -532,7 +560,7 @@ async function answerQuestion(question) {
       intent = 'wickets';
     } else if (/top scorer|most runs/.test(lowerQuestion)) {
       intent = 'top_scorer';
-    } else if (/most wickets|best bowler/.test(lowerQuestion)) {
+    } else if (/most wickets|top wicket.?taker|best bowler/.test(lowerQuestion)) {
       intent = 'top_wickets';
     } else if (/run ?rate/.test(lowerQuestion)) {
       intent = 'run_rate';
@@ -554,6 +582,35 @@ async function answerQuestion(question) {
     return `${hit(4)} fours and ${hit(6)} sixes ${context}.`;
   }
   if (intent === 'wickets') return `${scorecard.wkts} wicket(s) have fallen ${context}.`;
+  if (intent === 'extras') {
+    const total = balls.reduce((runs, ball) => runs + (ball.extra === 'wd' ? ball.runs : ball.extra ? 1 : 0), 0);
+    return `${total} extra run(s) so far ${context}.`;
+  }
+  if (intent === 'partnership') {
+    const stand = [];
+    for (const ball of [...balls].reverse()) {
+      if (ball.wicket) break;
+      stand.push(ball);
+    }
+    const runs = stand.reduce((total, ball) => total + ball.runs, 0);
+    const legal = stand.filter((ball) => ball.legal).length;
+    return `The current stand is ${runs} run(s) from ${legal} legal ball(s) ${context}.`;
+  }
+  if (intent === 'over_runs') {
+    const over = balls.filter((ball) => ball.over === lastBall.over);
+    const runs = over.reduce((total, ball) => total + ball.runs, 0);
+    return `Over ${lastBall.over} has ${runs} run(s) from ${over.length} delivery record(s) so far.`;
+  }
+  if (intent === 'best_over') {
+    const totals = new Map();
+    for (const ball of balls) totals.set(ball.over, (totals.get(ball.over) || 0) + ball.runs);
+    const [over, runs] = [...totals.entries()].sort((a, b) => b[1] - a[1] || a[0] - b[0])[0] || [];
+    return over ? `Over ${over} is the highest scoring completed or current over so far, with ${runs} run(s).` : 'No over data is available yet.';
+  }
+  if (intent === 'last_ball') {
+    const outcome = lastBall.wicket ? 'a wicket' : lastBall.extra === 'wd' ? `a wide (${lastBall.runs} run${lastBall.runs === 1 ? '' : 's'})` : lastBall.extra ? `a no-ball (${lastBall.runs} run${lastBall.runs === 1 ? '' : 's'})` : `${lastBall.runs} run${lastBall.runs === 1 ? '' : 's'}`;
+    return `Over ${lastBall.over}, delivery ${lastBall.ball}: ${lastBall.bowler} to ${lastBall.batter}, ${outcome}.`;
+  }
   if (intent === 'batting_now') return `${scorecard.striker} (on strike) and ${scorecard.other} are batting ${context}.`;
   if (intent === 'bowling_now') return `${lastBall.bowler} bowled the latest ball ${context}.`;
   if (intent === 'required') {
@@ -588,7 +645,8 @@ async function answerQuestion(question) {
     const bowling = scorecard.bowlers[mentionedName];
 
     if (batting) {
-      return `${mentionedName}: ${batting.runs} off ${batting.balls} balls, ${batting.out ? 'out' : 'not out'} ${context}.`;
+      const strikeRate = batting.balls ? (batting.runs * 100 / batting.balls).toFixed(1) : 'not available';
+      return `${mentionedName}: ${batting.runs} off ${batting.balls} balls (SR ${strikeRate}), ${batting.out ? 'out' : 'not out'} ${context}.`;
     }
 
     return `${mentionedName}: ${bowling.wkts} wicket(s) for ${bowling.runs} runs ${context}.`;

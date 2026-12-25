@@ -1,8 +1,9 @@
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 
 import { api, call, useMatch } from './useMatch.js';
 import { Summary, VoiceAsk, WicketAlerts } from './Extras.jsx';
 import AuthPage from './Auth.jsx';
+import { Brand } from './Brand.jsx';
 import { score, TEAMS } from '../../src/domain/cricket.js';
 
 function getBallMark(ball) {
@@ -71,8 +72,15 @@ export default function App() {
   const [mainTab, setMainTab] = useState('Commentary');
   const [sideTab, setSideTab] = useState('Chat');
   const [notice, setNotice] = useState('');
-  const [answer, setAnswer] = useState('');
+  const [askDraft, setAskDraft] = useState('');
+  const [askHistory, setAskHistory] = useState([]);
+  const [asking, setAsking] = useState(false);
   const [picked, setPicked] = useState({});
+  const [feedFilter, setFeedFilter] = useState('innings');
+  const [followed, setFollowed] = useState(() => localStorage.getItem('follow-demo') === 'yes');
+  const [shareNote, setShareNote] = useState('');
+  const [chatDraft, setChatDraft] = useState('');
+  const chatListRef = useRef(null);
 
   const latestBall = balls.at(-1);
   const scorecard = score(balls);
@@ -81,12 +89,33 @@ export default function App() {
   const currentOver = latestBall
     ? balls.filter((ball) => ball.over === latestBall.over)
     : [];
+  const overStats = Object.values(balls.reduce((totals, ball) => {
+    const row = totals[ball.over] ||= { over: ball.over, runs: 0, wickets: 0 };
+    row.runs += ball.runs;
+    row.wickets += Number(ball.wicket);
+    return totals;
+  }, {})).slice(-8);
+  const recentStand = balls.slice().reverse().slice(0, (() => {
+    const wicket = balls.slice().reverse().findIndex((ball) => ball.wicket);
+    return wicket < 0 ? balls.length : wicket;
+  })());
+  const standRuns = recentStand.reduce((total, ball) => total + ball.runs, 0);
+  const standBalls = recentStand.filter((ball) => ball.legal).length;
+  const boundaryCount = balls.filter((ball) => !ball.extra && (ball.runs === 4 || ball.runs === 6)).length;
+  const dotCount = balls.filter((ball) => ball.legal && ball.runs === 0 && !ball.wicket).length;
+  const extrasCount = balls.reduce((total, ball) => total + (ball.extra === 'wd' ? ball.runs : ball.extra ? 1 : 0), 0);
   const openKey =
     open && `${open.game}-${open.innings}-${open.over}`;
   const runsNeeded =
     latestBall?.board.target
       ? Math.max(0, latestBall.board.target - scorecard.runs)
       : null;
+  const scoreLine = `${battingTeam} ${scorecard.runs}/${scorecard.wkts} (${scorecard.overs} ov) · ${latestBall?.innings === 2 && latestBall.board.target ? `Need ${runsNeeded} from ${120 - scorecard.legal} balls` : `RR ${scorecard.rr}`} · Krikbuzz Live`;
+  const visibleFeed = (feedFilter === 'over' ? currentOver : balls).slice().reverse();
+
+  useEffect(() => {
+    if (chatListRef.current) chatListRef.current.scrollTop = chatListRef.current.scrollHeight;
+  }, [chat]);
 
   const signedIn = (result) => {
     localStorage.setItem('t', result.token);
@@ -137,27 +166,56 @@ export default function App() {
 
   const askQuestion = async (event) => {
     event.preventDefault();
-    const data = Object.fromEntries(new FormData(event.currentTarget));
-    setAnswer('Checking the scorebook…');
+    const question = askDraft.trim();
+    if (!question || asking) return;
+    setAsking(true);
+    setAskDraft('');
     try {
-      setAnswer((await call(`${api}ask`, data, token)).answer);
+      const result = await call(`${api}ask`, { question }, token);
+      setAskHistory((current) => [...current, { question, answer: result.answer, at: Date.now() }].slice(-6));
     } catch (error) {
-      setAnswer(explain(error));
+      setAskHistory((current) => [...current, { question, answer: explain(error), at: Date.now(), error: true }].slice(-6));
+    } finally {
+      setAsking(false);
     }
   };
 
+  const addAskAnswer = (question, answer) => setAskHistory((current) => [...current, { question, answer, at: Date.now() }].slice(-6));
+
   const sendMessage = async (event) => {
     event.preventDefault();
-    const form = event.currentTarget;
+    const text = chatDraft.trim();
+    if (!text || sending) return;
     setSending(true);
     setChatNote('');
     try {
-      await call(`${api}chat`, Object.fromEntries(new FormData(form)), token);
-      form.reset();
+      await call(`${api}chat`, { text }, token);
+      setChatDraft('');
     } catch (error) {
       setChatNote(explain(error));
     }
     setSending(false);
+  };
+
+  const addChatPrompt = (text) => setChatDraft((current) => `${current}${current ? ' ' : ''}${text}`.slice(0, 280));
+
+  const toggleFollow = () => {
+    const next = !followed;
+    setFollowed(next);
+    localStorage.setItem('follow-demo', next ? 'yes' : 'no');
+  };
+
+  const shareScore = async () => {
+    try {
+      if (navigator.share) await navigator.share({ title: 'Krikbuzz Live', text: scoreLine });
+      else {
+        await navigator.clipboard.writeText(scoreLine);
+        setShareNote('Score copied');
+        window.setTimeout(() => setShareNote(''), 2200);
+      }
+    } catch (error) {
+      if (error.name !== 'AbortError') setShareNote('Could not share right now');
+    }
   };
 
   if (showAuth) return <AuthPage onDone={signedIn} onClose={() => setShowAuth(false)} />;
@@ -175,13 +233,13 @@ export default function App() {
   return (
     <>
       <nav>
-        <strong><span className="brand-mark">K</span> krikbuzz<span className="brand-live">LIVE</span></strong>
+        <strong><Brand live /></strong>
         <span className="nav-caption">THE GAME, AS IT HAPPENS</span>
         <span
           role="status"
-          className={status === 'Live' ? 'live' : ''}
+          className={`connection-status ${status === 'Live' ? 'live' : 'offline'}`}
         >
-          {status}
+          <i aria-hidden="true" />{status === 'Live' ? 'LIVE NOW' : status}
         </span>
         {token && <em className="who">{name}</em>}
         <button
@@ -196,7 +254,8 @@ export default function App() {
         <div className="wrap">
           <div className="match-kicker"><span className="live-dot"/> T20 INTERNATIONAL <span>·</span> AHMEDABAD</div>
           <div className="match-meta"><span>🇮🇳 INDIA</span><span className="versus">V</span><span>AUSTRALIA 🇦🇺</span><span className="innings-tag">{latestBall ? `INNINGS ${latestBall.innings}` : 'MATCH CENTRE'}</span></div>
-          <div className="score" aria-live="polite">
+          <div className="match-actions"><button type="button" className={followed ? 'follow-button following' : 'follow-button'} aria-pressed={followed} onClick={toggleFollow}>{followed ? '✓ Following' : '+ Follow match'}</button><button type="button" className="share-button" onClick={shareScore}>↗ Share score</button>{shareNote && <span className="share-note" role="status">{shareNote}</span>}</div>
+          <div className="score" aria-live="polite" key={latestBall?.seq || 'empty'}>
             <h1>{battingTeam}</h1>
             <span className="runs">
               {latestBall
@@ -259,11 +318,11 @@ export default function App() {
         <div className="section-heading"><div><span className="eyebrow">THE ACTION</span><h2>Match centre</h2></div><span className="ball-count">BALL {latestBall?.seq || '—'} <i className="live-dot"/></span></div>
         <div className="extras">
           <Summary inningsKey={latestBall && `${latestBall.game}-${latestBall.innings}`} />
-          {token && <><VoiceAsk token={token} /><WicketAlerts token={token} /></>}
+          {token && <WicketAlerts token={token} />}
         </div>
         <div>
-            <div className="panel-heading"><div><span className="eyebrow">LIVE FROM THE MIDDLE</span><h2>Ball by ball</h2></div><Tabs
-            items={['Commentary', 'Scorecard']}
+            <div className="panel-heading"><div><span className="eyebrow">LIVE FROM THE MIDDLE</span><h2>{mainTab === 'Commentary' ? 'Ball by ball' : mainTab === 'Scorecard' ? 'Full scorecard' : 'Match stats'}</h2></div><Tabs
+            items={['Commentary', 'Scorecard', 'Stats']}
             value={mainTab}
             onChange={setMainTab}
           /></div>
@@ -273,10 +332,12 @@ export default function App() {
               Waiting for the first ball of the innings.
             </p>
           ) : mainTab === 'Commentary' ? (
+            <>
+            <div className="feed-tools"><span className="feed-label">{feedFilter === 'over' ? `OVER ${latestBall?.over || 1}` : 'INNINGS FEED'}</span><div className="feed-switch"><button type="button" aria-pressed={feedFilter === 'over'} onClick={() => setFeedFilter('over')}>This over</button><button type="button" aria-pressed={feedFilter === 'innings'} onClick={() => setFeedFilter('innings')}>All balls</button></div></div>
             <ul className="feed" aria-live="polite">
-              {[...balls].reverse().map((ball) => (
+              {visibleFeed.map((ball) => (
                 <li key={ball.seq}>
-                  <time>{ball.over - 1}.{ball.ball}</time>
+                  <time>{ball.over - 1}.{ball.ball}{ball.extra ? ` ${ball.extra}` : ''}</time>
                   <i className={getBallTone(ball)}>
                     {getBallMark(ball)}
                   </i>
@@ -287,7 +348,8 @@ export default function App() {
                 </li>
               ))}
             </ul>
-          ) : (
+            </>
+          ) : mainTab === 'Scorecard' ? (
             <>
               <Table
                 head={['Batter', 'R', 'B', 'SR']}
@@ -313,7 +375,21 @@ export default function App() {
                   ],
                 )}
               />
+              <div className="innings-summary"><span>INNINGS TOTAL</span><b>{scorecard.runs}/{scorecard.wkts}</b><span>{scorecard.overs} overs · RR {scorecard.rr}</span></div>
             </>
+          ) : (
+            <div className="stats-view">
+              <div className="stat-grid">
+                <article><span>PARTNERSHIP</span><b>{standRuns}</b><small>{standBalls} balls</small></article>
+                <article><span>BOUNDARIES</span><b>{boundaryCount}</b><small>fours + sixes</small></article>
+                <article><span>DOT BALLS</span><b>{dotCount}</b><small>legal deliveries</small></article>
+                <article><span>EXTRAS</span><b>{extrasCount}</b><small>wide + no-ball</small></article>
+              </div>
+              <div className="momentum-card"><div className="momentum-title"><div><span className="eyebrow">SCORING RHYTHM</span><h3>Runs by over</h3></div><span>LAST {overStats.length} OVERS</span></div>
+                {overStats.length ? <div className="over-chart" aria-label="Runs scored in the last eight overs">{overStats.map((item) => <div className="over-column" key={item.over}><span className="over-value">{item.runs}</span><div className="over-track"><div className={`over-bar ${item.wickets ? 'has-wicket' : ''}`} style={{ height: `${Math.max(8, Math.min(100, item.runs / Math.max(12, ...overStats.map((entry) => entry.runs)) * 100))}%` }}/></div><small>{item.over}</small></div>)}</div> : <p className="blank">Over stats will appear after the first delivery.</p>}
+              </div>
+              <div className="recent-card"><span className="eyebrow">AT THE CREASE</span><h3>Current partnership</h3><div className="partnership-pair"><b>{scorecard.striker || '—'} <i>*</i></b><span>+</span><b>{scorecard.other || '—'}</b></div><p>{standRuns} runs from {standBalls} legal balls since the last wicket.</p></div>
+            </div>
           )}
         </div>
 
@@ -342,6 +418,7 @@ export default function App() {
 
           <section>
             <span className="eyebrow">THE STANDS</span>
+            <div className="stands-heading"><div><h2>Fan chat</h2><p>Match day is better together.</p></div><span className={`chat-live ${status === 'Live' ? 'connected' : ''}`}><i/>{status === 'Live' ? 'LIVE' : 'CONNECTING'}</span></div>
             <Tabs
               items={['Chat', 'Leaderboard']}
               value={sideTab}
@@ -350,31 +427,26 @@ export default function App() {
 
             {sideTab === 'Chat' ? (
               <>
-                <ul className="chat" aria-live="polite">
+                <ul className="chat" aria-label="Fan messages" aria-live="polite" ref={chatListRef}>
                   {!chat.length && (
-                    <li>Quiet in the stands. Start the chat.</li>
+                    <li className="chat-empty"><span className="empty-ball">✦</span><b>First one in the stands?</b><span>Drop a quick take. The fans are listening.</span></li>
                   )}
-                  {[...chat].reverse().map((message, index) => (
+                  {chat.map((message, index) => (
                     <li
                       key={message.at + message.name + index}
+                      className={message.name === name ? 'chat-message mine' : 'chat-message'}
                     >
-                      <b>{message.name}</b> {message.text}
+                      <span className="chat-avatar" aria-hidden="true">{message.name?.trim().charAt(0).toUpperCase() || 'F'}</span>
+                      <div className="chat-bubble-wrap"><div className="chat-meta"><b>{message.name}{message.name === name && <em>YOU</em>}</b><time>{new Date(message.at).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}</time></div><p className="chat-bubble">{message.text}</p></div>
                     </li>
                   ))}
                 </ul>
                 {token ? (
-                  <form onSubmit={sendMessage}>
-                    <input
-                      name="text"
-                      aria-label="Message"
-                      placeholder="Say something"
-                      maxLength="280"
-                      required
-                    />
-                    <button type="submit" className="primary" disabled={sending}>
-                      {sending ? 'Sending…' : 'Send'}
-                    </button>
-                  </form>
+                  <>
+                    <div className="chat-prompts" aria-label="Quick message starters"><button type="button" onClick={() => addChatPrompt('What a shot! 🏏')}>🏏 What a shot</button><button type="button" onClick={() => addChatPrompt('Come on India! 🇮🇳')}>🇮🇳 Come on India</button><button type="button" onClick={() => addChatPrompt('Big over incoming 👀')}>👀 Big over</button></div>
+                    <form className="chat-compose" onSubmit={sendMessage}><label className="sr-only" htmlFor="fan-message">Write a message</label><input id="fan-message" value={chatDraft} onChange={(event) => setChatDraft(event.target.value.slice(0, 280))} placeholder="Add to the conversation…" maxLength="280" autoComplete="off"/><span className="chat-count" aria-live="off">{chatDraft.length}/280</span><button type="submit" className="send-chat" aria-label="Send message" disabled={sending || !chatDraft.trim()}>{sending ? '…' : '↑'}</button></form>
+                    <p className="chat-guideline">Keep it kind · 5 messages per 10 seconds</p>
+                  </>
                 ) : loginGate}
                 <p role="alert">{chatNote}</p>
               </>
@@ -393,21 +465,28 @@ export default function App() {
 
           <section>
             <span className="eyebrow">ON THE SCORECARD</span>
-            <h2>Ask the match</h2>
+            <div className="ask-heading"><div><h2>Ask the match</h2><p>Answers grounded in the live scorebook.</p></div><span className="ask-spark" aria-hidden="true">✳</span></div>
             {token ? (
-              <form onSubmit={askQuestion}>
+              <>
+              {askHistory.length > 0 ? <div className="ask-thread" aria-live="polite">{askHistory.map((item) => <article className={`qa-item ${item.error ? 'qa-error' : ''}`} key={item.at}><p className="qa-question"><span>YOU ASKED</span>{item.question}</p><div className="qa-answer"><span className="scorebook-icon">K</span><p>{item.answer}</p></div></article>)}</div> : <div className="ask-welcome"><span className="scorebook-icon">K</span><p>Curious about the game? Ask for a score, player stats or what just happened.</p></div>}
+              <div className="ask-suggestions" aria-label="Suggested questions">{['Who is the top scorer?', 'How many runs this over?', 'What happened last ball?'].map((suggestion) => <button type="button" key={suggestion} onClick={() => setAskDraft(suggestion)}>{suggestion}<span>↗</span></button>)}</div>
+              <details className="ask-more"><summary>More things to ask <span>＋</span></summary><div className="ask-suggestions" aria-label="More suggested questions">{['Who is on strike?', 'What is the run rate?', 'How many fours and sixes?', 'How many wickets have fallen?', 'Who has the most wickets?', 'What is the target?', 'How many runs are needed?', 'How is the current partnership?', 'How many extras so far?'].map((suggestion) => <button type="button" key={suggestion} onClick={() => setAskDraft(suggestion)}>{suggestion}<span>↗</span></button>)}</div></details>
+              <form className="ask-compose" onSubmit={askQuestion}>
                 <input
-                  name="question"
+                  value={askDraft}
+                  onChange={(event) => setAskDraft(event.target.value.slice(0, 200))}
                   aria-label="Question"
-                  placeholder="Who is the top scorer?"
+                  placeholder="Ask anything about this innings…"
+                  maxLength="200"
                   required
                 />
-                <button type="submit" className="primary">
-                  Ask
+                <button type="submit" className="ask-send" disabled={asking || !askDraft.trim()} aria-label="Ask the match">
+                  {asking ? <span className="ask-loader"/> : '↗'}
                 </button>
               </form>
-            ) : loginGate}
-            <p aria-live="polite">{answer}</p>
+              <div className="ask-footer"><span>Scorebook grounded · No made-up stats</span><VoiceAsk token={token} onAnswer={addAskAnswer} /></div>
+              </>
+            ) : <>{loginGate}<p className="ask-guest-note">Sign in to ask about the live score and player stats.</p></>}
           </section>
         </aside>
       </main>

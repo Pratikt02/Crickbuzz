@@ -19,7 +19,7 @@ export function Summary({ inningsKey }) {
   );
 }
 
-export function VoiceAsk({ token }) {
+export function VoiceAsk({ token, onAnswer }) {
   const [text, setText] = useState('');
   const Recognition = window.SpeechRecognition || window.webkitSpeechRecognition;
   if (!Recognition) return null;
@@ -29,7 +29,9 @@ export function VoiceAsk({ token }) {
     recognition.onerror = () => setText('Could not hear you. Check the microphone permission.');
     recognition.onresult = async (event) => {
       try {
-        const { answer } = await call(`${api}ask`, { question: event.results[0][0].transcript }, token);
+        const question = event.results[0][0].transcript;
+        const { answer } = await call(`${api}ask`, { question }, token);
+        onAnswer?.(question, answer);
         setText(answer);
         speechSynthesis.speak(new SpeechSynthesisUtterance(answer));
       } catch (error) {

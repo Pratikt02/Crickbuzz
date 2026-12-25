@@ -1,5 +1,6 @@
 import { useState } from 'react';
 import { call } from './useMatch.js';
+import { Brand } from './Brand.jsx';
 
 export default function AuthPage({ onDone, onClose }) {
   const [mode, setMode] = useState('login');
@@ -33,7 +34,7 @@ export default function AuthPage({ onDone, onClose }) {
   return (
     <div className="auth">
       <div className="pitch">
-        <strong>Krikbuzz</strong>
+        <strong><Brand live /></strong>
         <h1>Call the next over before it’s bowled.</h1>
         <p>Follow every ball live, predict runs, climb the leaderboard and chat with other fans.</p>
       </div>
