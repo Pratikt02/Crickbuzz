@@ -76,6 +76,7 @@ export default function App() {
   const [askHistory, setAskHistory] = useState([]);
   const [asking, setAsking] = useState(false);
   const [picked, setPicked] = useState({});
+  const [predictionHistory, setPredictionHistory] = useState([]);
   const [feedFilter, setFeedFilter] = useState('innings');
   const [followed, setFollowed] = useState(() => localStorage.getItem('follow-demo') === 'yes');
   const [shareNote, setShareNote] = useState('');
@@ -116,6 +117,19 @@ export default function App() {
   useEffect(() => {
     if (chatListRef.current) chatListRef.current.scrollTop = chatListRef.current.scrollHeight;
   }, [chat]);
+
+  useEffect(() => {
+    if (!token || !open || !openKey) return;
+    let active = true;
+    call(`${api}predictions/current`, undefined, token)
+      .then(({ prediction, history = [] }) => {
+        if (!active) return;
+        setPredictionHistory(history);
+        if (prediction) setPicked((current) => ({ ...current, [openKey]: prediction.bucket }));
+      })
+      .catch(() => {});
+    return () => { active = false; };
+  }, [token, openKey]);
 
   const signedIn = (result) => {
     localStorage.setItem('t', result.token);
@@ -311,6 +325,7 @@ export default function App() {
               ),
             )}
           </ol>
+          {latestBall && <div className={`last-delivery ${latestBall.wicket ? 'delivery-wicket' : latestBall.runs >= 4 && !latestBall.extra ? 'delivery-boundary' : ''}`} key={`delivery-${latestBall.seq}`}><span className="delivery-label">JUST BOWLED</span><b>{latestBall.wicket ? 'WICKET' : latestBall.extra ? latestBall.extra.toUpperCase() : `${latestBall.runs} RUN${latestBall.runs === 1 ? '' : 'S'}`}</b><span>{latestBall.bowler} to {latestBall.batter}</span></div>}
         </div>
       </header>
 
@@ -320,7 +335,7 @@ export default function App() {
           <Summary inningsKey={latestBall && `${latestBall.game}-${latestBall.innings}`} />
           {token && <WicketAlerts token={token} />}
         </div>
-        <div>
+        <div className="match-feed-panel">
             <div className="panel-heading"><div><span className="eyebrow">LIVE FROM THE MIDDLE</span><h2>{mainTab === 'Commentary' ? 'Ball by ball' : mainTab === 'Scorecard' ? 'Full scorecard' : 'Match stats'}</h2></div><Tabs
             items={['Commentary', 'Scorecard', 'Stats']}
             value={mainTab}
@@ -397,15 +412,13 @@ export default function App() {
           <section>
             <span className="eyebrow">YOUR CALL</span>
             <h2>{open ? `Runs in over ${open.over}?` : 'Predictions'}</h2>
-            <p className="hint">
-              10 points if you’re right, 3 if you’re one range out.
-            </p>
+            <p className="hint">{picked[openKey] ? `Your pick is locked: ${picked[openKey]} runs for this over.` : '10 points if you’re right, 3 if you’re one range out.'}</p>
             <div className="picks">
               {['0-5', '6-10', '11+'].map((bucket) => (
                 <button
                   key={bucket}
                   type="button"
-                  disabled={!open}
+                  disabled={!open || Boolean(picked[openKey])}
                   aria-pressed={picked[openKey] === bucket}
                   onClick={() => predict(bucket)}
                 >
@@ -414,6 +427,7 @@ export default function App() {
               ))}
             </div>
             <p role="alert">{notice}</p>
+            {token && predictionHistory.length > 0 && <details className="prediction-history"><summary>My recent picks <span>{predictionHistory.reduce((sum, item) => sum + (item.pts || 0), 0)} pts</span></summary><ol>{predictionHistory.map((item) => <li key={`${item.game}-${item.innings}-${item.over}`}><span><b>Over {item.over}</b><small>Inn. {item.innings} · {item.bucket} runs</small></span><strong className={item.pts === null ? 'pending-points' : ''}>{item.pts === null ? 'Pending' : `+${item.pts} pts`}</strong></li>)}</ol></details>}
           </section>
 
           <section>

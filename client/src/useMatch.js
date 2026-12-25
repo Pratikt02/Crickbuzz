@@ -3,19 +3,10 @@ import { useEffect, useState } from 'react';
 export const api = '/api/matches/demo/';
 
 export async function call(url, body, token) {
-  const response = await fetch(
-    url,
-    body
-      ? {
-          method: 'POST',
-          headers: {
-            'content-type': 'application/json',
-            authorization: `Bearer ${token}`,
-          },
-          body: JSON.stringify(body),
-        }
-      : undefined,
-  );
+  const headers = {};
+  if (body) headers['content-type'] = 'application/json';
+  if (token) headers.authorization = `Bearer ${token}`;
+  const response = await fetch(url, { ...(body ? { method: 'POST', body: JSON.stringify(body) } : {}), headers });
 
   const data = await response.json();
   if (!response.ok) {

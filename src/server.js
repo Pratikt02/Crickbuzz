@@ -761,6 +761,20 @@ app.get('/api/matches/:id/leaderboard', async (req, res) => {
   res.json({ leaderboard: await getLeaderboard() });
 });
 
+app.get('/api/matches/:id/predictions/current', requireAuthentication, async (req, res) => {
+  const openOver = getOpenOver();
+  const prediction = await Predictions.findOne({
+    user: req.user._id,
+    game: openOver.game,
+    innings: openOver.innings,
+    over: openOver.over,
+  }, { projection: { _id: 0, bucket: 1, pts: 1 } });
+  const history = await Predictions.find({ user: req.user._id }, {
+    projection: { _id: 0, game: 1, innings: 1, over: 1, bucket: 1, pts: 1 },
+  }).sort({ game: -1, innings: -1, over: -1 }).limit(8).toArray();
+  res.json({ prediction: prediction || null, history, ...openOver });
+});
+
 app.post(
   '/api/matches/:id/predictions',
   requireAuthentication,
