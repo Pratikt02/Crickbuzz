@@ -1,0 +1,73 @@
+header .wrap:has(.moment-fx) > div.chit-burst-layer {
+  position: absolute;
+  z-index: 2;
+  top: calc(47% - 2.8rem);
+  right: -0.25rem;
+  width: 13rem;
+  height: 10rem;
+  overflow: visible;
+  pointer-events: none;
+  perspective: 500px;
+}
+
+.real-chit {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  display: block;
+  border-radius: 1.5px;
+  opacity: 0;
+  transform-style: preserve-3d;
+  box-shadow: 0 2px 4px rgb(0 0 0 / 18%);
+  animation-name: chit-realistic-burst;
+  animation-timing-function: cubic-bezier(0.12, 0.85, 0.25, 1);
+  animation-fill-mode: forwards;
+  will-change: transform, opacity;
+}
+
+.real-chit--foil {
+  background-image: linear-gradient(
+    135deg,
+    rgb(255 255 255 / 55%) 0%,
+    rgb(255 255 255 / 0%) 50%,
+    rgb(0 0 0 / 15%) 100%
+  );
+}
+
+@keyframes chit-realistic-burst {
+  0% {
+    opacity: 1;
+    transform: translate3d(-50%, -50%, 0) scale(0.4) rotateX(0deg) rotateY(0deg) rotateZ(0deg);
+  }
+  55% {
+    opacity: 1;
+    transform: translate3d(calc(-50% + var(--tx)), calc(-50% + var(--ty)), 14px)
+      scale(1)
+      rotateX(var(--rx-mid))
+      rotateY(var(--ry-mid))
+      rotateZ(var(--rz-mid));
+  }
+  100% {
+    opacity: 0;
+    transform: translate3d(calc(-50% + var(--tx)), calc(-50% + var(--end-y)), 0)
+      scale(0.85)
+      rotateX(var(--rx))
+      rotateY(var(--ry))
+      rotateZ(var(--rz));
+  }
+}
+
+@media (max-width: 38rem) {
+  header .wrap:has(.moment-fx) > div.chit-burst-layer {
+    top: calc(48% - 2.5rem);
+    right: -0.15rem;
+    width: 10rem;
+    height: 9rem;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  header .wrap:has(.moment-fx) > div.chit-burst-layer {
+    display: none;
+  }
+}

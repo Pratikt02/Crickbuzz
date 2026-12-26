@@ -11,16 +11,48 @@ export function createPush(env, Subscriptions) {
   return {
     publicKey: enabled ? publicKey : null,
     async save(subscription) {
+      if (!subscription?.keys?.p256dh || !subscription?.keys?.auth) throw new Error('Incomplete push subscription');
       const url = new URL(subscription.endpoint);
       if (url.protocol !== 'https:' || !allowed.test(url.hostname)) throw new Error('Unsupported push service');
       await Subscriptions.updateOne({ endpoint: subscription.endpoint }, { $set: subscription }, { upsert: true });
     },
+    async remove(endpoint) {
+      const url = new URL(endpoint);
+      if (url.protocol !== 'https:' || !allowed.test(url.hostname)) throw new Error('Unsupported push service');
+      await Subscriptions.deleteOne({ endpoint });
+    },
     async wicket(ball) {
-      if (!enabled) return;
-      const payload = JSON.stringify({ title: 'Wicket!', body: `${ball.batter} out, bowled by ${ball.bowler}. ${ball.board.runs}/${ball.board.wkts}` });
+      if (!enabled) {
+        console.error('Wicket push skipped: VAPID keys are not configured.');
+        return;
+      }
+      const payload = JSON.stringify({
+        title: 'Wicket!',
+        body: `${ball.batter} out, bowled by ${ball.bowler}. ${ball.board.runs}/${ball.board.wkts}`,
+        tag: `wicket-${ball.seq}`,
+      });
       const all = await Subscriptions.find({}, { projection: { _id: 0 } }).toArray();
-      await Promise.all(all.map((s) => webpush.sendNotification(s, payload, { TTL: 60 }).catch((e) =>
-        [404, 410].includes(e.statusCode) && Subscriptions.deleteOne({ endpoint: s.endpoint }))));
+      if (all.length === 0) {
+        console.warn('Wicket push skipped: no browser subscriptions are saved.');
+        return;
+      }
+
+      let accepted = 0;
+      await Promise.all(all.map(async (subscription) => {
+        try {
+          await webpush.sendNotification(subscription, payload, { TTL: 60, urgency: 'high' });
+          accepted += 1;
+        } catch (error) {
+          const status = Number(error?.statusCode) || null;
+          const hint = status === 401 || status === 403 ? ' Check that the VAPID public/private keys match.' : '';
+          console.error(`Wicket push failed (${status ? `HTTP ${status}` : 'network error'}).${hint}`);
+          if (status === 404 || status === 410) {
+            await Subscriptions.deleteOne({ endpoint: subscription.endpoint });
+          }
+        }
+      }));
+
+      console.info(`Wicket push accepted by ${accepted}/${all.length} push service(s).`);
     },
   };
 }

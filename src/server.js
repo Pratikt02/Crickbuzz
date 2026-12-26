@@ -23,6 +23,7 @@ import {
 import { inningsFacts, onlyKnownNumbers } from './domain/summary.js';
 import { createBus } from './bus.js';
 import { createPush } from './push.js';
+import { generateDescriptiveCommentary } from './utils/commentaryGenerator.js';
 
 const SECRET =
   env.JWT_SECRET || randomBytes(32).toString('hex');
@@ -34,7 +35,11 @@ try {
     env.MONGO_URI || 'mongodb://127.0.0.1:27017',
   ).connect();
 } catch (error) {
-  console.error('MongoDB connection failed. Check MONGO_URI and network access.');
+  const detail = String(error.message || '').replace(
+    /(mongodb(?:\+srv)?:\/\/)[^@\s]+@/gi,
+    '$1[credentials-redacted]@',
+  );
+  console.error('MongoDB connection failed:', error.name, error.code || error.cause?.code || 'no-code', detail.slice(0, 240));
   process.exit(1);
 }
 console.log('MongoDB connected successfully to the krikbuzz database.');
@@ -331,7 +336,7 @@ async function pruneOldGames() {
 // Keep the demo chat useful without letting it grow forever.
 await Chat.deleteMany({ at: { $lt: Date.now() - 30 * 24 * 60 * 60 * 1000 } });
 
-async function deliverBall() {
+async function deliverBall({ customNote = '' } = {}) {
   const innings = currentInnings;
   const before = score(innings.balls, innings.innings);
   const over = Math.floor(before.legal / 6) + 1;
@@ -349,6 +354,17 @@ async function deliverBall() {
         Math.random() * 13 | 0
       ];
 
+  const batter = before.striker;
+  const bowler = BOWLERS[innings.innings - 1][(over - 1) % 5];
+  const runs = extra === 'wd' ? 1 : regularRuns + (extra ? 1 : 0);
+  const highlightType = wicket
+    ? 'WICKET'
+    : !extra && runs === 4
+      ? 'FOUR'
+      : !extra && runs === 6
+        ? 'SIX'
+        : 'NORMAL';
+
   const ball = {
     type: 'ball',
     matchId: 'demo',
@@ -357,13 +373,21 @@ async function deliverBall() {
     innings: innings.innings,
     over,
     ball: before.legal % 6 + 1,
-    batter: before.striker,
-    bowler: BOWLERS[innings.innings - 1][(over - 1) % 5],
-    runs: extra === 'wd' ? 1 : regularRuns + (extra ? 1 : 0),
+    batter,
+    bowler,
+    runs,
     extra,
     wicket,
     legal: !extra,
-    commentary: null,
+    commentary: generateDescriptiveCommentary({
+      bowler,
+      batter,
+      runs,
+      isWicket: wicket,
+      extra,
+      customNote,
+    }),
+    highlightType,
   };
 
   const updatedBalls = [...innings.balls, ball];
@@ -419,42 +443,19 @@ async function deliverBall() {
     });
   }
 
-  generateCommentary(ball).catch(console.error);
   return ball;
 }
 
 let deliveryQueue = Promise.resolve();
 
-function bowl() {
-  const nextDelivery = deliveryQueue.then(deliverBall);
-  deliveryQueue = nextDelivery.catch(console.error);
+function queueMatchAction(action) {
+  const nextDelivery = deliveryQueue.then(action);
+  deliveryQueue = nextDelivery.catch(() => {});
   return nextDelivery;
 }
 
-async function generateCommentary(ball) {
-  const result = ball.wicket
-    ? 'OUT'
-    : ball.extra === 'wd'
-      ? 'wide'
-      : `${ball.runs} run(s)${ball.extra ? ' off a no-ball' : ''}`;
-
-  const facts = `${ball.bowler} to ${ball.batter}: ${result}`;
-  const commentary =
-    clients.size > 0 && await generateText(
-    'Write one short line of cricket commentary. Use only the facts given. Add no numbers, names or shot details.',
-      facts,
-    ) || facts;
-
-  ball.commentary = commentary;
-  await Balls.updateOne(
-    { seq: ball.seq },
-    { $set: { commentary } },
-  );
-  broadcast({
-    type: 'commentary',
-    seq: ball.seq,
-    text: commentary,
-  });
+function bowl(options) {
+  return queueMatchAction(() => deliverBall(options));
 }
 
 function getLeaderboard() {
@@ -471,6 +472,17 @@ function getLeaderboard() {
     { $limit: 20 },
     { $project: { _id: 0, name: 1, points: 1 } },
   ]).toArray();
+}
+
+function getPredictionCounts({ game, innings, over }) {
+  return Predictions.aggregate([
+    { $match: { game, innings, over } },
+    { $group: { _id: '$bucket', count: { $sum: 1 } } },
+  ]).toArray().then((items) => {
+    const voteCounts = { '0-5': 0, '6-10': 0, '11+': 0 };
+    for (const item of items) voteCounts[item._id] = item.count;
+    return voteCounts;
+  });
 }
 
 const ANSWER_INTENTS = [
@@ -757,9 +769,25 @@ app.post('/api/push/subscribe', requireAuthentication, async (req, res) => {
     sendError(res, 'Could not save the subscription');
   }
 });
+app.post('/api/push/unsubscribe', requireAuthentication, async (req, res) => {
+  const endpoint = typeof req.body?.endpoint === 'string' ? req.body.endpoint : '';
+  if (!endpoint) return sendError(res, 'Push subscription endpoint is required', 400);
+  try {
+    await push.remove(endpoint);
+    res.json({ ok: true });
+  } catch {
+    sendError(res, 'Could not remove the subscription');
+  }
+});
 
 app.get('/api/matches/:id/leaderboard', async (req, res) => {
   res.json({ leaderboard: await getLeaderboard() });
+});
+
+app.get('/api/matches/:id/predictions/poll', async (req, res) => {
+  const openOver = getOpenOver();
+  const voteCounts = await getPredictionCounts(openOver);
+  res.json({ ...openOver, voteCounts });
 });
 
 app.get('/api/matches/:id/predictions/current', requireAuthentication, async (req, res) => {
@@ -773,12 +801,7 @@ app.get('/api/matches/:id/predictions/current', requireAuthentication, async (re
   const history = await Predictions.find({ user: req.user._id }, {
     projection: { _id: 0, game: 1, innings: 1, over: 1, bucket: 1, pts: 1 },
   }).sort({ game: -1, innings: -1, over: -1 }).limit(8).toArray();
-  const counts = await Predictions.aggregate([
-    { $match: { game: openOver.game, innings: openOver.innings, over: openOver.over } },
-    { $group: { _id: '$bucket', count: { $sum: 1 } } },
-  ]).toArray();
-  const voteCounts = { '0-5': 0, '6-10': 0, '11+': 0 };
-  for (const item of counts) voteCounts[item._id] = item.count;
+  const voteCounts = await getPredictionCounts(openOver);
   res.json({ prediction: prediction || null, history, voteCounts, ...openOver });
 });
 
@@ -787,35 +810,59 @@ app.post(
   requireAuthentication,
   async (req, res) => {
     const { innings, over, bucket } = req.body || {};
-    const openOver = getOpenOver();
-
-    if (!['0-5', '6-10', '11+'].includes(bucket)) {
-      return sendError(res, 'Bucket must be 0-5, 6-10 or 11+');
-    }
-    if (innings !== openOver.innings || over !== openOver.over) {
-      return sendError(
-        res,
-        `Locked. Open now: innings ${openOver.innings}, over ${openOver.over}`,
-        409,
-      );
-    }
-
     try {
-      await Predictions.insertOne({
-        user: req.user._id,
-        name: req.user.name,
+      const openOver = await queueMatchAction(async () => {
+        const currentOpenOver = getOpenOver();
+        if (!['0-5', '6-10', '11+'].includes(bucket)) {
+          const error = new Error('Bucket must be 0-5, 6-10 or 11+');
+          error.status = 400;
+          throw error;
+        }
+        if (innings !== currentOpenOver.innings || over !== currentOpenOver.over) {
+          const error = new Error(
+            `Locked. Open now: innings ${currentOpenOver.innings}, over ${currentOpenOver.over}`,
+          );
+          error.status = 409;
+          throw error;
+        }
+
+        try {
+          await Predictions.insertOne({
+            user: req.user._id,
+            name: req.user.name,
+            game: currentOpenOver.game,
+            innings,
+            over,
+            bucket,
+            pts: null,
+          });
+        } catch (error) {
+          if (error.code === 11000) {
+            const duplicate = new Error('You already predicted this over');
+            duplicate.status = 409;
+            throw duplicate;
+          }
+          throw error;
+        }
+
+        return currentOpenOver;
+      });
+      const voteCounts = await getPredictionCounts({ ...openOver, innings, over });
+      broadcast({
+        type: 'prediction',
         game: openOver.game,
         innings,
         over,
-        bucket,
-        pts: null,
+        voteCounts,
       });
+      res.status(201).json({ game: openOver.game, innings, over, bucket, voteCounts });
     } catch (error) {
-      if (error.code !== 11000) throw error;
-      return sendError(res, 'You already predicted this over', 409);
+      sendError(
+        res,
+        error.status ? error.message : 'Could not save prediction',
+        error.status || 500,
+      );
     }
-
-    res.status(201).json({ innings, over, bucket });
   },
 );
 
@@ -914,7 +961,10 @@ app.post(
   requireAdmin,
   (req, res, next) => (isPrimary ? next() : sendError(res, 'Send this to the primary instance', 409)),
   async (req, res) => {
-    res.json({ ball: await bowl() });
+    const customNote = typeof req.body?.commentary === 'string'
+      ? req.body.commentary.trim().slice(0, 280)
+      : '';
+    res.json({ ball: await bowl({ customNote }) });
   },
 );
 

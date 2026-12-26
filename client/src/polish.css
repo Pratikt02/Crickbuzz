@@ -59,6 +59,26 @@ header ol li { box-shadow: 0 2px 7px #07160d25; }
   border-radius: 16px;
   box-shadow: 0 4px 20px -2px rgba(13, 38, 27, .06);
 }
+.wicket-alert-card .wicket-alert-disable { border-color: #efd4d1; background: #fff5f3; color: #93443e; }
+.wicket-alert-card .wicket-alert-disable:hover { background: #fbe9e6; }
+.wicket-live-toast { position: fixed; z-index: 30; top: 4.5rem; right: max(1rem, calc((100vw - 70rem) / 2)); display: flex; align-items: center; gap: .7rem; width: min(22rem, calc(100vw - 2rem)); border: 1px solid #efc9c4; border-radius: 13px; background: #fffaf8; padding: .7rem .8rem; box-shadow: 0 12px 34px #1c261f2b; animation: wicket-toast-in .28s cubic-bezier(.2,.8,.2,1) both; }
+.wicket-toast-mark { flex: none; display: grid; place-items: center; width: 2.2rem; height: 2.2rem; border-radius: 9px; background: #ef4444; color: #fff; font: 800 1rem 'Barlow Condensed',sans-serif; box-shadow: 0 3px 10px #ef444433; }
+.wicket-live-toast > span:nth-child(2) { display: grid; min-width: 0; gap: .06rem; }
+.wicket-live-toast b { color: #b4232b; font-size: .57rem; letter-spacing: .12em; }
+.wicket-live-toast strong { overflow: hidden; color: #172b20; font-size: .88rem; text-overflow: ellipsis; white-space: nowrap; }
+.wicket-live-toast small { color: #66756b; font-size: .68rem; }
+.wicket-live-toast button { flex: none; align-self: flex-start; margin-left: auto; border: 0; border-radius: 50%; background: transparent; padding: .15rem .35rem; color: #77837a; font-size: 1.1rem; line-height: 1; cursor: pointer; }
+.wicket-live-toast button:hover { background: #f4e5e2; color: #7f2926; }
+@keyframes wicket-toast-in { from { opacity: 0; transform: translateY(-7px) scale(.98); } to { opacity: 1; transform: none; } }
+.prediction-win-toast { position: fixed; z-index: 31; right: max(1rem, calc((100vw - 70rem) / 2)); bottom: 1rem; display: flex; align-items: center; gap: .7rem; width: min(25rem, calc(100vw - 2rem)); border: 1px solid #d7e7d8; border-radius: 14px; background: linear-gradient(135deg, #fffdf5, #f2faf4); padding: .75rem .85rem; box-shadow: 0 14px 36px #1c261f2b; animation: prediction-win-in .32s cubic-bezier(.2,.8,.2,1) both; }
+.prediction-win-icon { flex: none; display: grid; width: 2.5rem; height: 2.5rem; place-items: center; border: 1px solid #f0dfaa; border-radius: 11px; background: #fff4cf; font-size: 1.25rem; }
+.prediction-win-toast > span:nth-child(2) { display: grid; min-width: 0; gap: .08rem; }
+.prediction-win-toast b { color: #24814f; font-size: .58rem; letter-spacing: .12em; }
+.prediction-win-toast strong { color: #173426; font-size: .84rem; line-height: 1.3; }
+.prediction-win-toast small { color: #6c796e; font-size: .64rem; }
+.prediction-win-toast button { flex: none; align-self: flex-start; margin-left: auto; border: 0; border-radius: 50%; background: transparent; padding: .15rem .35rem; color: #77837a; font-size: 1.1rem; line-height: 1; cursor: pointer; }
+.prediction-win-toast button:hover { background: #e8f1e8; color: #1c6040; }
+@keyframes prediction-win-in { from { opacity: 0; transform: translateY(10px) scale(.98); } to { opacity: 1; transform: none; } }
 .match-feed-panel .feed li { border-left-width: 4px; }
 .match-feed-panel .feed li::before { background: #e2e8f0; }
 .match-feed-panel .feed i.runs-0 { background: #e8ece8; color: #69736b; }
@@ -69,11 +89,26 @@ header ol li { box-shadow: 0 2px 7px #07160d25; }
 .match-feed-panel .feed li.commentary-four { border-left-color: #10b981; background: #10b9810d; }
 .match-feed-panel .feed li.commentary-six { border-left-color: #f5b82e; background: #f5b82e12; }
 .match-feed-panel .feed li.commentary-wicket { border-left-color: #ef4444; background: #ef44440c; }
-.commentary-outcome { color: #153e2b; }
-.commentary-outcome.is-four { color: #07865e; }
-.commentary-outcome.is-six { color: #876213; }
-.commentary-outcome.is-wicket { color: #bd3434; }
+.commentary-heading { display: block; color: #0D261B; font-weight: 750; line-height: 1.35; }
+.commentary-description { display: block; margin-top: .2rem; color: #334155; font-weight: 400; line-height: 1.55; }
+.commentary-outcome { display: inline-flex; align-items: center; border-radius: 999px; padding: .06rem .35rem; font-size: .76em; font-weight: 800; letter-spacing: .035em; vertical-align: .08em; }
+.commentary-outcome.is-normal { color: #0D261B; }
+.commentary-outcome.is-extra { color: #475569; background: #64748b16; }
+.commentary-outcome.is-four { color: #10B981; background: #10B98114; }
+.commentary-outcome.is-six { color: #D97706; background: #D9770614; }
+.commentary-outcome.is-wicket { color: #EF4444; background: #EF444414; }
+.match-center-left { display: grid; align-content: start; gap: 12px; min-width: 0; }
+.match-feed-panel .feed { max-height: none; overflow: visible; overscroll-behavior: auto; }
+.match-ask-panel { margin: 0; border: 1px solid #e1e5de; border-radius: 15px; background: #fff; padding: 14px 16px; box-shadow: 0 8px 28px #1933220a; }
+.match-ask-panel .ask-thread { max-height: none; overflow: visible; }
+.show-earlier-balls { display: inline-flex; align-items: center; justify-content: center; margin-top: .55rem; border: 1px solid #dce5dc; border-radius: 8px; background: #f8faf7; padding: .48rem .68rem; color: #24543a; font-size: .74rem; font-weight: 700; cursor: pointer; transition: background .18s, border-color .18s, transform .18s; }
+.show-earlier-balls:hover { transform: translateY(-1px); border-color: #b9cdbd; background: #eef5ef; }
+.show-earlier-balls:focus-visible { outline: 2px solid #d3a545; outline-offset: 2px; }
 .prediction-poll .poll-row.picked-poll > div i { background: #f5b82e; }
+.ranks li > span { display: flex; align-items: center; gap: .55rem; }
+.rank-place { display: grid; width: 1.4rem; height: 1.4rem; place-items: center; border-radius: 50%; background: #f1f4ef; color: #718074; font-size: .62rem; font-style: normal; font-weight: 800; }
+.ranks li > b small { color: #818b82; font-size: .58rem; font-weight: 600; }
+.leaderboard-note { margin: .25rem 0 0; color: #7d887e; font-size: .62rem; line-height: 1.45; }
 .picks button[aria-pressed='true'] { border-color: #f5b82e; background: #f5b82e; color: #102318; box-shadow: 0 3px 12px #f5b82e38; }
 .chat-prompts button { border-radius: 999px; background: #f8faf6; border-color: #e4ebe3; }
 .admin-tag { border-color: #e3c45e !important; background: #fff2c8 !important; color: #71540e !important; }
@@ -129,19 +164,23 @@ header li.six { background: #f5b82e; color: #223326; box-shadow: 0 0 0 3px #f5b8
 header li.out { background: #ef4444; color: #fff; }
 
 @media (min-width: 60rem) {
-  main.wrap { grid-template-columns: 1.65fr 1fr; gap: 1.15rem 1.5rem; }
-  main aside { position: sticky; top: 24px; max-height: calc(100vh - 40px); overflow-y: auto; align-self: start; }
+  main.wrap { grid-template-columns: minmax(0, 1.65fr) minmax(0, 1fr); gap: 20px; align-items: start; }
+  main aside { position: sticky; top: 76px; height: auto; max-height: none; overflow: visible; align-self: start; }
 }
 @media (max-width: 60rem) {
   main.wrap { grid-template-columns: 1fr; }
-  main aside { position: static; top: auto; max-height: none; overflow: visible; }
+  main aside { position: static; top: auto; height: auto; max-height: none; overflow: visible; }
+  .match-ask-panel { padding: 1.05rem; }
 }
 @media (max-width: 38rem) {
+  .wicket-live-toast { top: 4.25rem; right: .65rem; width: calc(100vw - 1.3rem); }
+  .prediction-win-toast { right: .65rem; bottom: calc(.75rem + env(safe-area-inset-bottom)); width: calc(100vw - 1.3rem); }
   .score .runs { font-size: 3.6rem; }
   header ol li, .feed i { width: 34px; height: 34px; }
   .site-nav-wrap { top: 3.55rem; }
   .match-feed-panel .feed p { font-size: .86rem; }
 }
 @media (prefers-reduced-motion: reduce) {
+  .wicket-live-toast, .prediction-win-toast { animation: none; }
   .chit-burst { display: none; }
 }

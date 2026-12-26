@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 
 import { api, call, useMatch } from './useMatch.js';
+import { ChitBurst } from './ChitBurst.jsx';
 import { Summary, VoiceAsk, WicketAlerts } from './Extras.jsx';
 import AuthPage from './Auth.jsx';
 import { Brand } from './Brand.jsx';
@@ -19,31 +20,29 @@ function getBallTone(ball) {
   return '';
 }
 
-function CommentaryLine({ ball }) {
-  const fallback = ball.wicket ? 'OUT' : ball.extra === 'wd' ? 'wide' : `${ball.runs} run(s)${ball.extra ? ' off a no-ball' : ''}`;
-  const text = ball.commentary || `${ball.bowler} to ${ball.batter}: ${fallback}`;
-  const prefix = `${ball.bowler} to ${ball.batter}:`;
-  return text.startsWith(prefix)
-    ? <><span className="commentary-setup">{prefix}</span> <strong className={ball.wicket ? 'commentary-outcome is-wicket' : ball.runs === 6 ? 'commentary-outcome is-six' : ball.runs === 4 ? 'commentary-outcome is-four' : 'commentary-outcome'}>{text.slice(prefix.length).trim()}</strong></>
-    : <strong className={ball.wicket ? 'commentary-outcome is-wicket' : ball.runs === 6 ? 'commentary-outcome is-six' : ball.runs === 4 ? 'commentary-outcome is-four' : 'commentary-outcome'}>{text}</strong>;
+function getCommentaryOutcome(ball) {
+  if (ball.wicket) return { label: 'WICKET!', tone: 'is-wicket' };
+  if (ball.extra === 'wd') return { label: 'WIDE!', tone: 'is-extra' };
+  if (ball.extra === 'nb') return { label: 'NO-BALL!', tone: 'is-extra' };
+  if (ball.runs === 4) return { label: 'FOUR!', tone: 'is-four' };
+  if (ball.runs === 6) return { label: 'SIX!', tone: 'is-six' };
+  if (ball.runs === 0) return { label: 'no run.', tone: 'is-normal' };
+  return {
+    label: `${ball.runs} ${ball.runs === 1 ? 'run.' : 'runs.'}`,
+    tone: 'is-normal',
+  };
 }
 
-function getChitStyle(index, sequence) {
-  const count = 26;
-  const angle = Math.PI * (0.08 + index / (count - 1) * 0.84);
-  const jitter = ((index * 37 + (sequence || 0) * 13) % 31) - 15;
-  const distance = 72 + ((index * 19 + (sequence || 0)) % 53);
-  const duration = 1400 + ((index * 23 + (sequence || 0)) % 401);
-  const rotation = ((index * 71 + (sequence || 0) * 17) % 620) - 310;
-  return {
-    '--tx': `${Math.round(Math.cos(angle) * distance + jitter)}px`,
-    '--ty': `${Math.round(-Math.sin(angle) * distance - Math.abs(jitter) * .35)}px`,
-    '--rotate': `${rotation}deg`,
-    '--mid-rotate': `${Math.round(rotation * .62)}deg`,
-    '--end-rotate': `${rotation + 110}deg`,
-    '--delay': `${(index % 7) * 18}ms`,
-    '--duration': `${duration}ms`,
-  };
+function CommentaryLine({ ball }) {
+  const outcome = getCommentaryOutcome(ball);
+  const text = ball.commentary || 'The score moves on.';
+  return <>
+    <strong className="commentary-heading">
+      {ball.bowler} to {ball.batter},{' '}
+      <span className={`commentary-outcome ${outcome.tone}`}>{outcome.label}</span>
+    </strong>
+    <span className="commentary-description">{text}</span>
+  </>;
 }
 
 function Tabs({ items, value, onChange }) {
@@ -89,7 +88,7 @@ function Table({ head, rows }) {
 }
 
 export default function App() {
-  const { balls, chat, ranks, open, status } = useMatch();
+  const { balls, chat, ranks, open, status, predictionUpdate } = useMatch();
   const [token, setToken] = useState(() =>
     localStorage.getItem('t'),
   );
@@ -105,7 +104,10 @@ export default function App() {
   const [asking, setAsking] = useState(false);
   const [picked, setPicked] = useState({});
   const [predictionHistory, setPredictionHistory] = useState([]);
+  const [predictionCelebration, setPredictionCelebration] = useState(null);
+  const predictionResultsRef = useRef({ token: null, scores: new Map() });
   const [feedFilter, setFeedFilter] = useState('innings');
+  const [showEarlierBalls, setShowEarlierBalls] = useState(false);
   const [followed, setFollowed] = useState(() => localStorage.getItem('follow-demo') === 'yes');
   const [shareNote, setShareNote] = useState('');
   const [chatDraft, setChatDraft] = useState('');
@@ -113,6 +115,7 @@ export default function App() {
   const previousBallSeq = useRef(0);
   const momentTimer = useRef(null);
   const [moment, setMoment] = useState(null);
+  const [wicketToast, setWicketToast] = useState(null);
   const [voteCounts, setVoteCounts] = useState({ '0-5': 0, '6-10': 0, '11+': 0 });
 
   const latestBall = balls.at(-1);
@@ -145,6 +148,10 @@ export default function App() {
       : null;
   const scoreLine = `${battingTeam} ${scorecard.runs}/${scorecard.wkts} (${scorecard.overs} ov) · ${latestBall?.innings === 2 && latestBall.board.target ? `Need ${runsNeeded} from ${120 - scorecard.legal} balls` : `RR ${scorecard.rr}`} · Krikbuzz Live`;
   const visibleFeed = (feedFilter === 'over' ? currentOver : balls).slice().reverse();
+  const displayedFeed = feedFilter === 'innings' && !showEarlierBalls
+    ? visibleFeed.slice(0, 15)
+    : visibleFeed;
+  const earlierBallCount = Math.max(0, visibleFeed.length - 15);
 
   useEffect(() => {
     if (chatListRef.current) chatListRef.current.scrollTop = chatListRef.current.scrollHeight;
@@ -164,23 +171,103 @@ export default function App() {
     const type = latestBall.wicket ? 'wicket' : latestBall.runs === 6 && !latestBall.extra ? 'six' : latestBall.runs === 4 && !latestBall.extra ? 'four' : null;
     if (!type) return;
     setMoment({ type, seq: latestBall.seq });
+    if (type === 'wicket') {
+      setWicketToast({
+        seq: latestBall.seq,
+        batter: latestBall.batter,
+        bowler: latestBall.bowler,
+        runs: latestBall.board?.runs,
+        wkts: latestBall.board?.wkts,
+      });
+    }
     momentTimer.current = setTimeout(() => setMoment(null), type === 'wicket' ? 2500 : 1900);
     return () => clearTimeout(momentTimer.current);
   }, [latestBall?.seq, status]);
 
   useEffect(() => {
-    if (!token || !open || !openKey) return;
+    if (!wicketToast) return undefined;
+    const timer = setTimeout(() => setWicketToast(null), 6000);
+    return () => clearTimeout(timer);
+  }, [wicketToast?.seq]);
+
+  useEffect(() => {
+    if (!predictionCelebration) return undefined;
+    const timer = setTimeout(() => setPredictionCelebration(null), 6500);
+    return () => clearTimeout(timer);
+  }, [predictionCelebration?.key]);
+
+  useEffect(() => {
+    if (!token || !openKey) return;
     let active = true;
     call(`${api}predictions/current`, undefined, token)
-      .then(({ prediction, history = [], voteCounts: counts }) => {
+      .then(({ prediction, history = [] }) => {
         if (!active) return;
         setPredictionHistory(history);
-        if (counts) setVoteCounts(counts);
         if (prediction) setPicked((current) => ({ ...current, [openKey]: prediction.bucket }));
+
+        const tracker = predictionResultsRef.current;
+        if (tracker.token !== token) {
+          const scores = new Map();
+          for (const item of history) {
+            scores.set(`${item.game}-${item.innings}-${item.over}`, item.pts ?? null);
+          }
+          predictionResultsRef.current = { token, scores };
+          return;
+        }
+
+        const newlyScored = [];
+        for (const item of history) {
+          const key = `${item.game}-${item.innings}-${item.over}`;
+          const previousScore = tracker.scores.get(key);
+          if (item.pts != null && previousScore == null && item.pts > 0) {
+            newlyScored.push({ ...item, key });
+          }
+          if (item.pts != null || !tracker.scores.has(key)) {
+            tracker.scores.set(key, item.pts ?? null);
+          }
+        }
+        if (newlyScored.length) {
+          const latestAward = newlyScored[0];
+          setPredictionCelebration({
+            ...latestAward,
+          });
+        }
       })
       .catch(() => {});
     return () => { active = false; };
-  }, [token, openKey]);
+  }, [token, openKey, status, ranks]);
+
+  useEffect(() => {
+    if (!openKey || status !== 'Live') return;
+    let active = true;
+    setVoteCounts({ '0-5': 0, '6-10': 0, '11+': 0 });
+    call(`${api}predictions/poll`)
+      .then((result) => {
+        if (
+          active
+          && `${result.game}-${result.innings}-${result.over}` === openKey
+        ) {
+          setVoteCounts(result.voteCounts);
+        }
+      })
+      .catch(() => {});
+    return () => { active = false; };
+  }, [openKey, status]);
+
+  useEffect(() => {
+    setNotice('');
+  }, [openKey]);
+
+  useEffect(() => {
+    if (
+      predictionUpdate
+      && predictionUpdate.game === open?.game
+      && predictionUpdate.innings === open?.innings
+      && predictionUpdate.over === open?.over
+    ) {
+      setVoteCounts(predictionUpdate.voteCounts);
+    }
+  }, [predictionUpdate, open?.game, open?.innings, open?.over]);
 
   const signedIn = (result) => {
     localStorage.setItem('t', result.token);
@@ -207,11 +294,13 @@ export default function App() {
   };
 
   const predict = async (bucket) => {
+    if (!open || !openKey) return;
     if (!token) {
       setShowAuth(true);
       return;
     }
 
+    const requestedKey = openKey;
     try {
       await call(
         `${api}predictions`,
@@ -222,11 +311,10 @@ export default function App() {
         },
         token,
       );
-      setPicked({ [openKey]: bucket });
+      setPicked((current) => ({ ...current, [requestedKey]: bucket }));
       const result = await call(`${api}predictions/current`, undefined, token);
-      setVoteCounts(result.voteCounts || { '0-5': 0, '6-10': 0, '11+': 0 });
       setPredictionHistory(result.history || []);
-      setNotice(`Locked in: ${bucket} runs in over ${open.over}.`);
+      setNotice('');
     } catch (error) {
       setNotice(explain(error));
     }
@@ -326,10 +414,12 @@ export default function App() {
       <div className="site-nav-wrap"><div className="site-nav" aria-label="Match navigation"><button type="button" className="selected" onClick={() => goTo('live-score')}>Live scores</button><button type="button" onClick={() => goTo('match-center', 'Commentary')}>Commentary</button><button type="button" onClick={() => goTo('match-center', 'Scorecard')}>Scorecard</button><button type="button" onClick={() => goTo('match-center', 'Stats')}>Match stats</button><button type="button" onClick={() => goTo('fan-zone')}>Fan zone</button></div></div>
 
       <div className="live-match-rail"><span className="rail-heading"><i/> LIVE MATCH</span><button type="button" onClick={() => goTo('live-score')}><b>IND</b><span>{latestBall?.innings === 1 ? `${scorecard.runs}/${scorecard.wkts}` : 'T20'}</span><em>v</em><b>AUS</b><span>{latestBall?.innings === 2 ? `${scorecard.runs}/${scorecard.wkts}` : 'T20'}</span><small>DEMO</small></button><span className="rail-caption">Follow the ball, join the stands</span></div>
+      {wicketToast && <div className="wicket-live-toast" role="status" aria-live="assertive"><span className="wicket-toast-mark" aria-hidden="true">W</span><span><b>WICKET ALERT</b><strong>{wicketToast.batter} is out</strong><small>{wicketToast.bowler} · {wicketToast.runs}/{wicketToast.wkts}</small></span><button type="button" onClick={() => setWicketToast(null)} aria-label="Dismiss wicket alert">×</button></div>}
+      {predictionCelebration && <div className="prediction-win-toast" role="status" aria-live="polite"><span className="prediction-win-icon" aria-hidden="true">{predictionCelebration.pts === 10 ? '🏆' : '👏'}</span><span><b>{predictionCelebration.pts === 10 ? 'PERFECT CALL' : 'NICE PICK'}</b><strong>{predictionCelebration.pts === 10 ? '🎉 Congratulations! You earned 10 points! 🎯' : '👏 Congratulations! You earned 3 points! 🎉'}</strong><small>Over {predictionCelebration.over} · points added to your leaderboard total</small></span><button type="button" onClick={() => setPredictionCelebration(null)} aria-label="Dismiss prediction result">×</button></div>}
 
       <header id="live-score">
         <div className="wrap">
-          {moment && latestBall?.seq === moment.seq && ['four', 'six'].includes(moment.type) && <div className={`chit-burst chits-${moment.type}`} aria-hidden="true">{Array.from({ length: 26 }, (_, index) => <i key={`${moment.seq}-${index}`} style={getChitStyle(index, moment.seq)}/>)}</div>}
+          {moment && latestBall?.seq === moment.seq && ['four', 'six'].includes(moment.type) && <ChitBurst type={moment.type === 'six' ? 6 : 4} triggerKey={moment.seq} />}
           {moment && latestBall?.seq === moment.seq && <div className={`moment-fx moment-${moment.type}`} key={moment.seq + moment.type} role="status" aria-live="polite"><span className="moment-glow" aria-hidden="true"/><span className="moment-word">{moment.type === 'six' ? 'SIX!' : moment.type === 'four' ? 'FOUR!' : 'WICKET'}</span><span className="moment-caption">{moment.type === 'wicket' ? 'A big moment for the fielding side' : moment.type === 'six' ? 'That one is out of here' : 'Raced away to the rope'}</span>{moment.type === 'wicket' ? <svg className="falling-stumps" viewBox="0 0 76 52" aria-hidden="true"><path className="stump-stay" d="M20 17v29m36-29v29"/><path className="stump-fly stump-mid" d="M29 17v29"/><path className="stump-fly stump-off" d="M47 17v29"/><path className="bail-fly bail-one" d="M19 15h14"/><path className="bail-fly bail-two" d="M42 15h15"/><path className="stump-ground" d="M14 47h48"/></svg> : moment.type === 'six' ? <><svg className="six-arc" viewBox="0 0 180 90" aria-hidden="true"><path d="M5 82 Q78 -18 166 28"/><circle cx="166" cy="28" r="3"/></svg><span className="confetti" aria-hidden="true">{Array.from({ length: 14 }, (_, i) => <i key={i} style={{ '--i': i }}/>)}</span></> : <span className="four-streak" aria-hidden="true"/>}</div>}
           {!moment && latestBall && <div className="hero-mini-card"><span className="mini-kicker">INNINGS WATCH</span><div><small>Current stand</small><b>{standRuns} <i>({standBalls})</i></b></div><span className="mini-divider"/><div><small>Projected at current rate</small><b>{Math.round(scorecard.rr * 20)}</b></div></div>}
           <div className="match-topline"><div className="match-kicker"><span className="live-dot"/> T20 INTERNATIONAL <span>·</span> AHMEDABAD</div><div className="match-actions"><button type="button" className={followed ? 'follow-button following' : 'follow-button'} aria-pressed={followed} onClick={toggleFollow}>{followed ? '✓ Following' : '+ Follow match'}</button><button type="button" className="share-button" onClick={shareScore}>↗ Share score</button>{shareNote && <span className="share-note" role="status">{shareNote}</span>}</div></div>
@@ -394,6 +484,7 @@ export default function App() {
 
       <main className="wrap">
         <div className="section-heading"><div><span className="eyebrow">THE ACTION</span><h2>Match centre</h2></div><span className="ball-count">BALL {latestBall?.seq || '—'} <i className="live-dot"/></span></div>
+        <div className="match-center-left">
         <div className="match-feed-panel" id="match-center">
             <div className="panel-heading"><div><span className="eyebrow">LIVE FROM THE MIDDLE</span><h2>{mainTab === 'Commentary' ? 'Ball by ball' : mainTab === 'Scorecard' ? 'Full scorecard' : 'Match stats'}</h2></div><Tabs
             items={['Commentary', 'Scorecard', 'Stats']}
@@ -407,9 +498,9 @@ export default function App() {
             </p>
           ) : mainTab === 'Commentary' ? (
             <>
-            <div className="feed-tools"><span className="feed-label">{feedFilter === 'over' ? `OVER ${latestBall?.over || 1}` : 'INNINGS FEED'}</span><div className="feed-switch"><button type="button" aria-pressed={feedFilter === 'over'} onClick={() => setFeedFilter('over')}>This over</button><button type="button" aria-pressed={feedFilter === 'innings'} onClick={() => setFeedFilter('innings')}>All balls</button></div></div>
-            <ul className="feed" aria-live="polite">
-              {visibleFeed.map((ball) => (
+            <div className="feed-tools"><span className="feed-label">{feedFilter === 'over' ? `OVER ${latestBall?.over || 1}` : 'INNINGS FEED'}</span><div className="feed-switch"><button type="button" aria-pressed={feedFilter === 'over'} onClick={() => { setFeedFilter('over'); setShowEarlierBalls(false); }}>This over</button><button type="button" aria-pressed={feedFilter === 'innings'} onClick={() => { setFeedFilter('innings'); setShowEarlierBalls(false); }}>All balls</button></div></div>
+            <ul id="ball-feed" className="feed" aria-live="polite">
+              {displayedFeed.map((ball) => (
                 <li key={ball.seq} className={ball.wicket ? 'commentary-wicket' : ball.runs === 6 && !ball.extra ? 'commentary-six' : ball.runs === 4 && !ball.extra ? 'commentary-four' : ''}>
                   <time>{ball.over - 1}.{ball.ball}{ball.extra ? ` ${ball.extra}` : ''}</time>
                   <i className={getBallTone(ball)}>
@@ -419,6 +510,17 @@ export default function App() {
                 </li>
               ))}
             </ul>
+            {feedFilter === 'innings' && earlierBallCount > 0 && (
+              <button
+                className="show-earlier-balls"
+                type="button"
+                aria-controls="ball-feed"
+                aria-expanded={showEarlierBalls}
+                onClick={() => setShowEarlierBalls((current) => !current)}
+              >
+                {showEarlierBalls ? 'Show latest 15 balls' : `Show earlier balls (${earlierBallCount})`}
+              </button>
+            )}
             </>
           ) : mainTab === 'Scorecard' ? (
             <>
@@ -463,6 +565,57 @@ export default function App() {
             </div>
           )}
         </div>
+        <section className="match-ask-panel" aria-labelledby="ask-match-title">
+          <span className="eyebrow">ON THE SCORECARD</span>
+          <div className="ask-heading">
+            <div><h2 id="ask-match-title">Ask the match</h2><p>Answers grounded in the live scorebook.</p></div>
+            <span className="ask-spark" aria-hidden="true">✳</span>
+          </div>
+          {token ? (
+            <>
+              {askHistory.length > 0 ? (
+                <div className="ask-thread" aria-live="polite">
+                  {askHistory.map((item) => (
+                    <article className={`qa-item ${item.error ? 'qa-error' : ''}`} key={item.at}>
+                      <p className="qa-question"><span>YOU ASKED</span>{item.question}</p>
+                      <div className="qa-answer"><span className="scorebook-icon">K</span><p>{item.answer}</p></div>
+                    </article>
+                  ))}
+                </div>
+              ) : (
+                <div className="ask-welcome"><span className="scorebook-icon">K</span><p>Curious about the game? Ask for a score, player stats or what just happened.</p></div>
+              )}
+              <div className="ask-suggestions" aria-label="Suggested questions">
+                {['Who is the top scorer?', 'How many runs this over?', 'What happened last ball?'].map((suggestion) => (
+                  <button type="button" key={suggestion} onClick={() => setAskDraft(suggestion)}>{suggestion}<span>↗</span></button>
+                ))}
+              </div>
+              <details className="ask-more">
+                <summary>More things to ask <span>＋</span></summary>
+                <div className="ask-suggestions" aria-label="More suggested questions">
+                  {['Who is on strike?', 'What is the run rate?', 'How many fours and sixes?', 'How many wickets have fallen?', 'Who has the most wickets?', 'What is the target?', 'How many runs are needed?', 'How is the current partnership?', 'How many extras so far?'].map((suggestion) => (
+                    <button type="button" key={suggestion} onClick={() => setAskDraft(suggestion)}>{suggestion}<span>↗</span></button>
+                  ))}
+                </div>
+              </details>
+              <form className="ask-compose" onSubmit={askQuestion}>
+                <input
+                  value={askDraft}
+                  onChange={(event) => setAskDraft(event.target.value.slice(0, 200))}
+                  aria-label="Question"
+                  placeholder="Ask anything about this innings…"
+                  maxLength="200"
+                  required
+                />
+                <button type="submit" className="ask-send" disabled={asking || !askDraft.trim()} aria-label="Ask the match">
+                  {asking ? <span className="ask-loader"/> : '↗'}
+                </button>
+              </form>
+              <div className="ask-footer"><span>Scorebook grounded · No made-up stats</span><VoiceAsk token={token} onAnswer={addAskAnswer}/></div>
+            </>
+          ) : <>{loginGate}<p className="ask-guest-note">Sign in to ask about the live score and player stats.</p></>}
+        </section>
+        </div>
 
         <aside>
           <div className="match-side-tools"><Summary inningsKey={latestBall && `${latestBall.game}-${latestBall.innings}`} />{token && <WicketAlerts token={token} />}</div>
@@ -483,7 +636,7 @@ export default function App() {
                 </button>
               ))}
             </div>
-            {picked[openKey] && (() => { const total = Object.values(voteCounts).reduce((sum, value) => sum + value, 0); return total > 0 && <div className="prediction-poll" aria-label="Fan prediction split">{['0-5', '6-10', '11+'].map((bucket) => { const percent = Math.round(voteCounts[bucket] / total * 100); return <div className={picked[openKey] === bucket ? 'poll-row picked-poll' : 'poll-row'} key={bucket}><span>{bucket}</span><div><i style={{ width: `${percent}%` }}/></div><b>{percent}%</b></div>; })}<small>{total} fan pick{total === 1 ? '' : 's'}</small></div>; })()}
+            {open && (() => { const total = Object.values(voteCounts).reduce((sum, value) => sum + value, 0); return total > 0 && <div className="prediction-poll" aria-label="Fan prediction split">{['0-5', '6-10', '11+'].map((bucket) => { const percent = Math.round(voteCounts[bucket] / total * 100); return <div className={picked[openKey] === bucket ? 'poll-row picked-poll' : 'poll-row'} key={bucket}><span>{bucket}</span><div><i style={{ width: `${percent}%` }}/></div><b>{percent}%</b></div>; })}<small>{total} fan pick{total === 1 ? '' : 's'}</small></div>; })()}
             <p role="alert">{notice}</p>
             {token && predictionHistory.length > 0 && <details className="prediction-history"><summary>My recent picks <span>{predictionHistory.reduce((sum, item) => sum + (item.pts || 0), 0)} pts</span></summary><ol>{predictionHistory.map((item) => <li key={`${item.game}-${item.innings}-${item.over}`}><span><b>Over {item.over}</b><small>Inn. {item.innings} · {item.bucket} runs</small></span><strong className={item.pts === null ? 'pending-points' : ''}>{item.pts === null ? 'Pending' : `+${item.pts} pts`}</strong></li>)}</ol></details>}
           </section>
@@ -523,43 +676,21 @@ export default function App() {
                 <p role="alert">{chatNote}</p>
               </>
             ) : (
-              <ol className="ranks">
-                {!ranks.length && <li>No points yet.</li>}
-                {ranks.map((rank, index) => (
-                  <li key={index}>
-                    <span>{rank.name}</span>
-                    <b>{rank.points}</b>
-                  </li>
-                ))}
-              </ol>
+              <>
+                <ol className="ranks">
+                  {!ranks.length && <li>No points yet.</li>}
+                  {ranks.map((rank, index) => (
+                    <li key={`${rank.name}-${index}`}>
+                      <span><em className="rank-place">{index + 1}</em>{rank.name}</span>
+                      <b>{rank.points}<small> pts</small></b>
+                    </li>
+                  ))}
+                </ol>
+                <p className="leaderboard-note">Points are added after each over: 10 for the right range, 3 for a neighboring range.</p>
+              </>
             )}
           </section>
 
-          <section>
-            <span className="eyebrow">ON THE SCORECARD</span>
-            <div className="ask-heading"><div><h2>Ask the match</h2><p>Answers grounded in the live scorebook.</p></div><span className="ask-spark" aria-hidden="true">✳</span></div>
-            {token ? (
-              <>
-              {askHistory.length > 0 ? <div className="ask-thread" aria-live="polite">{askHistory.map((item) => <article className={`qa-item ${item.error ? 'qa-error' : ''}`} key={item.at}><p className="qa-question"><span>YOU ASKED</span>{item.question}</p><div className="qa-answer"><span className="scorebook-icon">K</span><p>{item.answer}</p></div></article>)}</div> : <div className="ask-welcome"><span className="scorebook-icon">K</span><p>Curious about the game? Ask for a score, player stats or what just happened.</p></div>}
-              <div className="ask-suggestions" aria-label="Suggested questions">{['Who is the top scorer?', 'How many runs this over?', 'What happened last ball?'].map((suggestion) => <button type="button" key={suggestion} onClick={() => setAskDraft(suggestion)}>{suggestion}<span>↗</span></button>)}</div>
-              <details className="ask-more"><summary>More things to ask <span>＋</span></summary><div className="ask-suggestions" aria-label="More suggested questions">{['Who is on strike?', 'What is the run rate?', 'How many fours and sixes?', 'How many wickets have fallen?', 'Who has the most wickets?', 'What is the target?', 'How many runs are needed?', 'How is the current partnership?', 'How many extras so far?'].map((suggestion) => <button type="button" key={suggestion} onClick={() => setAskDraft(suggestion)}>{suggestion}<span>↗</span></button>)}</div></details>
-              <form className="ask-compose" onSubmit={askQuestion}>
-                <input
-                  value={askDraft}
-                  onChange={(event) => setAskDraft(event.target.value.slice(0, 200))}
-                  aria-label="Question"
-                  placeholder="Ask anything about this innings…"
-                  maxLength="200"
-                  required
-                />
-                <button type="submit" className="ask-send" disabled={asking || !askDraft.trim()} aria-label="Ask the match">
-                  {asking ? <span className="ask-loader"/> : '↗'}
-                </button>
-              </form>
-              <div className="ask-footer"><span>Scorebook grounded · No made-up stats</span><VoiceAsk token={token} onAnswer={addAskAnswer} /></div>
-              </>
-            ) : <>{loginGate}<p className="ask-guest-note">Sign in to ask about the live score and player stats.</p></>}
-          </section>
         </aside>
       </main>
 

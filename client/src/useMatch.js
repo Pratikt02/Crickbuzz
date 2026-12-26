@@ -20,6 +20,7 @@ export function useMatch() {
   const [balls, setBalls] = useState([]);
   const [chat, setChat] = useState([]);
   const [ranks, setRanks] = useState([]);
+  const [predictionUpdate, setPredictionUpdate] = useState(null);
   const [open, setOpen] = useState(null);
   const [status, setStatus] = useState('Loading match…');
 
@@ -53,6 +54,9 @@ export function useMatch() {
       socket.onopen = () => {
         reconnectDelay = 500;
         setStatus('Live');
+        call(`${api}leaderboard`)
+          .then(({ leaderboard }) => setRanks(leaderboard))
+          .catch(() => {});
       };
 
       socket.onmessage = (event) => {
@@ -65,6 +69,8 @@ export function useMatch() {
           setChat((currentChat) => [...currentChat, message].slice(-50));
         } else if (message.type === 'leaderboard') {
           setRanks(message.leaderboard);
+        } else if (message.type === 'prediction') {
+          setPredictionUpdate(message);
         } else {
           setBalls((currentBalls) =>
             currentBalls.map((ball) =>
@@ -129,5 +135,5 @@ export function useMatch() {
     if (balls.length) localStorage.setItem('scorecard', JSON.stringify(balls));
   }, [balls]);
 
-  return { balls, chat, ranks, open, status };
+  return { balls, chat, ranks, open, status, predictionUpdate };
 }

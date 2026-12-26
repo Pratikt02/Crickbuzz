@@ -15,6 +15,14 @@ self.addEventListener('fetch', (event) => {
   }));
 });
 self.addEventListener('push', (event) => {
-  const { title, body } = event.data.json();
-  event.waitUntil(self.registration.showNotification(title, { body, icon: '/icon.svg', tag: 'wicket' }));
+  const message = event.data?.json?.() || {};
+  const title = message.title || 'Wicket!';
+  const options = {
+    body: message.body || 'A wicket has fallen in the live match.',
+    icon: '/icon.svg',
+    tag: message.tag || `wicket-${Date.now()}`,
+    renotify: true,
+    vibrate: [180, 90, 180],
+  };
+  event.waitUntil(self.registration.showNotification(title, options));
 });
