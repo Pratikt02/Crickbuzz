@@ -1,3 +1,6 @@
+import dns from 'node:dns';
+dns.setServers(['8.8.8.8', '1.1.1.1']);
+
 import express from 'express';
 import { createServer } from 'node:http';
 import {
@@ -30,13 +33,11 @@ try {
   mongoClient = await new MongoClient(
     env.MONGO_URI || 'mongodb://127.0.0.1:27017',
   ).connect();
-  console.log(
-    `MongoDB connected successfully: ${env.MONGO_URI || 'mongodb://127.0.0.1:27017'}`,
-  );
 } catch (error) {
-  console.error('MongoDB connection failed:', error.message);
+  console.error('MongoDB connection failed. Check MONGO_URI and network access.');
   process.exit(1);
 }
+console.log('MongoDB connected successfully to the krikbuzz database.');
 const database = mongoClient.db('krikbuzz');
 
 const Users = database.collection('users');
@@ -772,7 +773,13 @@ app.get('/api/matches/:id/predictions/current', requireAuthentication, async (re
   const history = await Predictions.find({ user: req.user._id }, {
     projection: { _id: 0, game: 1, innings: 1, over: 1, bucket: 1, pts: 1 },
   }).sort({ game: -1, innings: -1, over: -1 }).limit(8).toArray();
-  res.json({ prediction: prediction || null, history, ...openOver });
+  const counts = await Predictions.aggregate([
+    { $match: { game: openOver.game, innings: openOver.innings, over: openOver.over } },
+    { $group: { _id: '$bucket', count: { $sum: 1 } } },
+  ]).toArray();
+  const voteCounts = { '0-5': 0, '6-10': 0, '11+': 0 };
+  for (const item of counts) voteCounts[item._id] = item.count;
+  res.json({ prediction: prediction || null, history, voteCounts, ...openOver });
 });
 
 app.post(
@@ -871,6 +878,7 @@ app.post(
 
     const message = {
       name: req.user.name,
+      role: req.user.role,
       text,
       at: Date.now(),
       expiresAt: new Date(Date.now() + 30 * 24 * 60 * 60 * 1000),
