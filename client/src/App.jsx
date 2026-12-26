@@ -149,7 +149,7 @@ export default function App() {
     latestBall?.board.target
       ? Math.max(0, latestBall.board.target - scorecard.runs)
       : null;
-  const scoreLine = `${battingTeam} ${scorecard.runs}/${scorecard.wkts} (${scorecard.overs} ov) · ${latestBall?.innings === 2 && latestBall.board.target ? `Need ${runsNeeded} from ${120 - scorecard.legal} balls` : `RR ${scorecard.rr}`} · Krikbuzz Live`;
+  const scoreLine = `${battingTeam} ${scorecard.runs}/${scorecard.wkts} (${scorecard.overs} ov) · ${latestBall?.innings === 2 && latestBall.board.target ? `Need ${runsNeeded} from ${120 - scorecard.legal} balls` : `RR ${scorecard.rr}`} · Krikbuzz LIVE`;
   const visibleFeed = (feedFilter === 'over' ? currentOver : balls).slice().reverse();
   const displayedFeed = feedFilter === 'innings' && !showEarlierBalls
     ? visibleFeed.slice(0, 15)
@@ -366,7 +366,7 @@ export default function App() {
 
   const shareScore = async () => {
     try {
-      if (navigator.share) await navigator.share({ title: 'Krikbuzz Live', text: scoreLine });
+      if (navigator.share) await navigator.share({ title: 'Krikbuzz LIVE', text: scoreLine });
       else {
         await navigator.clipboard.writeText(scoreLine);
         setShareNote('Score copied');
