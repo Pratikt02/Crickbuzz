@@ -51,6 +51,18 @@ header::before {
   backdrop-filter: blur(8px);
 }
 .crease > span:last-child { color: #dbe4dc; }
+.win-probability { display: grid; width: min(30rem, 100%); gap: .3rem; margin: .45rem 0 .65rem; }
+.win-probability-heading { display: flex; align-items: center; justify-content: space-between; color: #cad7cd; font-size: .55rem; font-weight: 800; letter-spacing: .12em; }
+.win-probability-heading small { color: #9eafa2; font-size: .48rem; letter-spacing: .1em; }
+.win-probability-row { display: grid; grid-template-columns: 4.1rem minmax(4rem, 1fr) 4.1rem; align-items: center; gap: .65rem; }
+.win-probability-team { display: flex; align-items: baseline; gap: .38rem; color: #f4f6f0; font-size: .62rem; letter-spacing: .06em; }
+.win-probability-team strong { font-size: .88rem; font-variant-numeric: tabular-nums; letter-spacing: 0; }
+.win-probability-team.australia { justify-content: flex-end; }
+.win-probability-team b { color: #c5d4c8; font-size: .57rem; letter-spacing: .1em; }
+.win-probability-track { display: flex; height: .48rem; overflow: hidden; border: 1px solid #ffffff25; border-radius: 999px; background: #ffffff12; }
+.win-probability-track i { display: block; height: 100%; transition: width .55s cubic-bezier(.2,.75,.3,1); }
+.win-probability-india { background: linear-gradient(90deg, #0ca66a, #34d399); }
+.win-probability-australia { background: linear-gradient(90deg, #e8ad48, #f7d67b); }
 header ol li, .feed i { width: 36px; height: 36px; }
 header ol li { box-shadow: 0 2px 7px #07160d25; }
 
@@ -182,5 +194,6 @@ header li.out { background: #ef4444; color: #fff; }
 }
 @media (prefers-reduced-motion: reduce) {
   .wicket-live-toast, .prediction-win-toast { animation: none; }
+  .win-probability-track i { transition: none; }
   .chit-burst { display: none; }
 }

@@ -5,7 +5,7 @@ import { ChitBurst } from './ChitBurst.jsx';
 import { Summary, VoiceAsk, WicketAlerts } from './Extras.jsx';
 import AuthPage from './Auth.jsx';
 import { Brand } from './Brand.jsx';
-import { score, TEAMS } from '../../src/domain/cricket.js';
+import { score, TEAMS, winningProbabilities } from '../../src/domain/cricket.js';
 
 function getBallMark(ball) {
   if (ball.wicket) return 'W';
@@ -120,6 +120,9 @@ export default function App() {
 
   const latestBall = balls.at(-1);
   const scorecard = score(balls);
+  const winChances = latestBall
+    ? winningProbabilities(balls, latestBall.innings, latestBall.board?.target)
+    : null;
   const battingTeam =
     TEAMS[(latestBall?.innings || 1) - 1];
   const currentOver = latestBall
@@ -437,6 +440,18 @@ export default function App() {
             {runsNeeded !== null &&
               <span className="chase">NEED <b>{runsNeeded}</b> FROM <b>{120 - scorecard.legal}</b> BALLS</span>}
           </p>
+
+          {winChances && <div className="win-probability" role="img" title="Estimated from the current score, wickets, overs and target" aria-label={`Estimated win chance: India ${winChances.india} percent, Australia ${winChances.australia} percent`}>
+            <div className="win-probability-heading"><span>WIN CHANCE</span><small>LIVE ESTIMATE</small></div>
+            <div className="win-probability-row">
+              <span className="win-probability-team"><b>IND</b><strong>{winChances.india}%</strong></span>
+              <div className="win-probability-track" aria-hidden="true">
+                <i className="win-probability-india" style={{ width: `${winChances.india}%` }}/>
+                <i className="win-probability-australia" style={{ width: `${winChances.australia}%` }}/>
+              </div>
+              <span className="win-probability-team australia"><strong>{winChances.australia}%</strong><b>AUS</b></span>
+            </div>
+          </div>}
 
           {latestBall && (
             <p className="crease">
