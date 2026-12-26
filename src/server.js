@@ -50,6 +50,7 @@ const Balls = database.collection('balls');
 const Predictions = database.collection('preds');
 const Chat = database.collection('chat');
 const Summaries = database.collection('summaries');
+const Runtime = database.collection('runtime');
 
 await Promise.all([
   Users.createIndex({ email: 1 }, { unique: true }),
@@ -211,6 +212,11 @@ let lastBall = await Balls.findOne(
   {},
   { ...publicDocument, sort: { seq: -1 } },
 );
+await Runtime.updateOne(
+  { _id: 'ball-sequence' },
+  { $max: { value: lastBall?.seq || 0 } },
+  { upsert: true },
+);
 
 let currentInnings = {
   game: 1,
@@ -250,6 +256,66 @@ function advanceInnings() {
   }
 }
 
+async function refreshCurrentInnings() {
+  const latest = await Balls.findOne(
+    {},
+    { ...publicDocument, sort: { seq: -1 } },
+  );
+  if (!latest || latest.seq === lastBall?.seq) return;
+
+  lastBall = latest;
+  currentInnings = {
+    game: latest.game,
+    innings: latest.innings,
+    target: latest.board.target || 0,
+    balls: await getInningsBalls(latest.game, latest.innings),
+  };
+  advanceInnings();
+}
+
+const simulatorEnabled = env.SIMULATOR !== 'off';
+const instanceId = randomBytes(16).toString('hex');
+const simulatorLeaseMs = 10_000;
+let isSimulatorLeader = false;
+
+async function claimSimulatorLease() {
+  if (!simulatorEnabled) {
+    isSimulatorLeader = false;
+    return false;
+  }
+
+  const now = new Date();
+  try {
+    const lease = await Runtime.findOneAndUpdate(
+      {
+        _id: 'simulator-leader',
+        $or: [
+          { owner: instanceId },
+          { leaseUntil: { $lte: now } },
+          { leaseUntil: { $exists: false } },
+        ],
+      },
+      { $set: { owner: instanceId, leaseUntil: new Date(now.getTime() + simulatorLeaseMs) } },
+      { upsert: true, returnDocument: 'after', includeResultMetadata: false },
+    );
+    isSimulatorLeader = lease?.owner === instanceId;
+  } catch (error) {
+    if (error.code !== 11000) throw error;
+    isSimulatorLeader = false;
+  }
+  return isSimulatorLeader;
+}
+
+async function nextBallSequence() {
+  const counter = await Runtime.findOneAndUpdate(
+    { _id: 'ball-sequence' },
+    { $inc: { value: 1 } },
+    { returnDocument: 'after', includeResultMetadata: false },
+  );
+  if (!counter) throw new Error('Ball sequence counter is unavailable');
+  return counter.value;
+}
+
 function getOpenOver() {
   const last = currentInnings.balls.at(-1);
 
@@ -278,7 +344,6 @@ function getOpenOver() {
 
 const clients = new Map();
 
-const isPrimary = env.SIMULATOR !== 'off';
 const push = createPush(env, database.collection('subscriptions'));
 
 /* Secondary instances follow the primary's balls so prediction locking stays correct. */
@@ -309,7 +374,7 @@ async function summarise(balls) {
 }
 
 function deliverLocal(message) {
-  if (!isPrimary && message.type === 'ball') follow(message);
+  if (!isSimulatorLeader && message.type === 'ball') follow(message);
   const serialized = JSON.stringify(message);
 
   for (const [socket, replayQueue] of clients) {
@@ -368,7 +433,7 @@ async function deliverBall({ customNote = '' } = {}) {
   const ball = {
     type: 'ball',
     matchId: 'demo',
-    seq: (lastBall?.seq || 0) + 1,
+    seq: await nextBallSequence(),
     game: innings.game,
     innings: innings.innings,
     over,
@@ -406,7 +471,18 @@ async function deliverBall({ customNote = '' } = {}) {
     other: scorecard.other,
   };
 
-  await Balls.insertOne({ ...ball });
+  try {
+    await Balls.insertOne({ ...ball });
+  } catch (error) {
+    if (error.code !== 11000 || !error.keyPattern?.seq) throw error;
+    await Runtime.updateOne(
+      { _id: 'ball-sequence' },
+      { $max: { value: Number(error.keyValue?.seq) || lastBall?.seq || 0 } },
+    );
+    await refreshCurrentInnings();
+    console.warn('Skipped a ball sequence already written by another instance.');
+    return null;
+  }
   innings.balls = updatedBalls;
   lastBall = ball;
   advanceInnings();
@@ -959,12 +1035,24 @@ app.post(
   '/api/matches/:id/simulate',
   requireAuthentication,
   requireAdmin,
-  (req, res, next) => (isPrimary ? next() : sendError(res, 'Send this to the primary instance', 409)),
+  async (req, res, next) => {
+    try {
+      if (!(await claimSimulatorLease())) {
+        return sendError(res, 'The simulator is running on another instance', 409);
+      }
+      await refreshCurrentInnings();
+      next();
+    } catch (error) {
+      next(error);
+    }
+  },
   async (req, res) => {
     const customNote = typeof req.body?.commentary === 'string'
       ? req.body.commentary.trim().slice(0, 280)
       : '';
-    res.json({ ball: await bowl({ customNote }) });
+    const ball = await bowl({ customNote });
+    if (!ball) return sendError(res, 'Another instance recorded this delivery. Try again.', 409);
+    res.json({ ball });
   },
 );
 
@@ -1017,7 +1105,22 @@ new WebSocketServer({ server, path: '/ws' }).on(
   },
 );
 
-if (isPrimary) setInterval(() => bowl().catch(console.error), 3000);
+let simulatorTickInFlight = false;
+if (simulatorEnabled) {
+  setInterval(async () => {
+    if (simulatorTickInFlight) return;
+    simulatorTickInFlight = true;
+    try {
+      if (!(await claimSimulatorLease())) return;
+      await refreshCurrentInnings();
+      await bowl();
+    } catch (error) {
+      console.error('Simulator tick failed:', error.message);
+    } finally {
+      simulatorTickInFlight = false;
+    }
+  }, 3000);
+}
 
 const port = Number(env.PORT) || 3000;
 server.listen(port, () => {
