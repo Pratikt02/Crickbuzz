@@ -54,6 +54,7 @@ const Summaries = database.collection('summaries');
 const FanPolls = database.collection('fan-polls');
 const QuizAnswers = database.collection('quiz-answers');
 const Runtime = database.collection('runtime');
+const PushSessions = database.collection('push-sessions');
 
 // Older builds limited quiz answers to one per game. Replace that index so
 // each fan can answer one quiz per over without removing stored answers.
@@ -74,6 +75,8 @@ await Promise.all([
   ),
   FanPolls.createIndex({ game: 1, user: 1 }, { unique: true }),
   QuizAnswers.createIndex({ game: 1, innings: 1, over: 1, user: 1 }, { unique: true }),
+  PushSessions.createIndex({ endpoint: 1, sessionId: 1 }, { unique: true }),
+  PushSessions.createIndex({ expiresAt: 1 }, { expireAfterSeconds: 0 }),
 ]);
 
 const publicDocument = { projection: { _id: 0 } };
@@ -358,7 +361,7 @@ function getOpenOver() {
 const clients = new Map();
 let latestDispatchedBallSequence = lastBall?.seq || 0;
 
-const push = createPush(env, database.collection('subscriptions'));
+const push = createPush(env, database.collection('subscriptions'), PushSessions);
 
 /* Secondary instances follow the primary's balls so prediction locking stays correct. */
 function follow(ball) {
@@ -977,10 +980,29 @@ app.post('/api/push/subscribe', requireAuthentication, async (req, res) => {
     sendError(res, 'Could not save the subscription');
   }
 });
+app.post('/api/push/session', requireAuthentication, async (req, res) => {
+  const endpoint = typeof req.body?.endpoint === 'string' ? req.body.endpoint : '';
+  const sessionId = typeof req.body?.sessionId === 'string' ? req.body.sessionId : '';
+  if (!endpoint || endpoint.length > 2048 || !/^[a-zA-Z0-9_-]{20,100}$/.test(sessionId)) {
+    return sendError(res, 'A valid push endpoint and session id are required', 400);
+  }
+
+  try {
+    if (req.body.active === false) {
+      await push.stopSession(endpoint, sessionId, req.user._id);
+      return res.json({ ok: true, active: false });
+    }
+    const active = await push.heartbeat(endpoint, sessionId, req.user._id);
+    if (!active) return sendError(res, 'No alert subscription is saved for this account.', 404);
+    res.json({ ok: true, active: true });
+  } catch {
+    sendError(res, 'Could not update the alert session.');
+  }
+});
 app.post('/api/push/test', requireAuthentication, async (req, res) => {
   try {
     const result = await push.test(req.user._id);
-    if (!result.total) return sendError(res, 'No alert subscription is saved for this account. Enable alerts on this device.', 404);
+    if (!result.total) return sendError(res, 'No active alert session was found. Keep Krikbuzz open and try again.', 404);
     if (!result.accepted) return sendError(res, 'The push service rejected the test alert. Enable alerts again on this device.', 502);
     res.json(result);
   } catch (error) {

@@ -1,5 +1,25 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { api, call } from './useMatch.js';
+
+const PUSH_HEARTBEAT_MS = 20_000;
+
+function newPushSessionId() {
+  return window.crypto?.randomUUID?.()
+    || `${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}-${Math.random().toString(36).slice(2)}`;
+}
+
+function stopPushSession(endpoint, sessionId, token) {
+  if (!endpoint || !sessionId || !token) return;
+  fetch('/api/push/session', {
+    method: 'POST',
+    headers: {
+      'content-type': 'application/json',
+      authorization: `Bearer ${token}`,
+    },
+    body: JSON.stringify({ endpoint, sessionId, active: false }),
+    keepalive: true,
+  }).catch(() => {});
+}
 
 function decodeVapidKey(key) {
   return Uint8Array.from(
@@ -62,8 +82,15 @@ export function VoiceAsk({ token, onAnswer }) {
 export function WicketAlerts({ token }) {
   const [text, setText] = useState('');
   const [busy, setBusy] = useState(false);
+  const [subscriptionEndpoint, setSubscriptionEndpoint] = useState('');
+  const sessionIdRef = useRef('');
+  if (!sessionIdRef.current) sessionIdRef.current = newPushSessionId();
+
   useEffect(() => {
-    if (!token || !('serviceWorker' in navigator)) return undefined;
+    if (!token || !('serviceWorker' in navigator)) {
+      setSubscriptionEndpoint('');
+      return undefined;
+    }
     let active = true;
     setText('');
     async function restoreSubscription() {
@@ -93,7 +120,15 @@ export function WicketAlerts({ token }) {
           return;
         }
         await call('/api/push/subscribe', subscription.toJSON(), token);
-        if (active) setText('Wicket alerts are on. Sound follows your device settings.');
+        await call('/api/push/session', {
+          endpoint: subscription.endpoint,
+          sessionId: sessionIdRef.current,
+          active: true,
+        }, token);
+        if (active) {
+          setSubscriptionEndpoint(subscription.endpoint);
+          setText('Wicket alerts are on while Krikbuzz is open. Background tabs stay covered.');
+        }
       } catch (error) {
         if (active && error.status) setText(error.message || 'Could not verify wicket alerts.');
       }
@@ -101,6 +136,43 @@ export function WicketAlerts({ token }) {
     restoreSubscription();
     return () => { active = false; };
   }, [token]);
+
+  useEffect(() => {
+    if (!token || !subscriptionEndpoint) return undefined;
+    let stopped = false;
+    let heartbeatInFlight = false;
+    const sessionId = sessionIdRef.current;
+    const heartbeat = async () => {
+      if (stopped || heartbeatInFlight) return;
+      heartbeatInFlight = true;
+      try {
+        await call('/api/push/session', { endpoint: subscriptionEndpoint, sessionId, active: true }, token);
+      } catch {
+        // The next heartbeat or page resume will retry the session lease.
+      } finally {
+        heartbeatInFlight = false;
+      }
+    };
+    const onVisibilityChange = () => {
+      if (document.visibilityState === 'visible') heartbeat();
+    };
+
+    heartbeat();
+    const interval = window.setInterval(heartbeat, PUSH_HEARTBEAT_MS);
+    const onPageHide = () => stopPushSession(subscriptionEndpoint, sessionId, token);
+    window.addEventListener('pagehide', onPageHide);
+    window.addEventListener('pageshow', heartbeat);
+    document.addEventListener('visibilitychange', onVisibilityChange);
+
+    return () => {
+      stopped = true;
+      window.clearInterval(interval);
+      window.removeEventListener('pagehide', onPageHide);
+      window.removeEventListener('pageshow', heartbeat);
+      document.removeEventListener('visibilitychange', onVisibilityChange);
+      stopPushSession(subscriptionEndpoint, sessionId, token);
+    };
+  }, [token, subscriptionEndpoint]);
 
   async function enable() {
     if (busy) return;
@@ -126,7 +198,13 @@ export function WicketAlerts({ token }) {
       }
       subscription ||= await registration.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: bytes });
       await call('/api/push/subscribe', subscription.toJSON(), token);
-      setText('Wicket alerts are on. Sound follows your device settings.');
+      await call('/api/push/session', {
+        endpoint: subscription.endpoint,
+        sessionId: sessionIdRef.current,
+        active: true,
+      }, token);
+      setSubscriptionEndpoint(subscription.endpoint);
+      setText('Wicket alerts are on while Krikbuzz is open. Background tabs stay covered.');
     } catch (error) {
       setText(error.message || 'Could not enable wicket alerts. Try again.');
     } finally {
@@ -143,6 +221,11 @@ export function WicketAlerts({ token }) {
       const registration = await navigator.serviceWorker?.getRegistration();
       const subscription = await registration?.pushManager?.getSubscription();
       if (subscription) {
+        await call('/api/push/session', {
+          endpoint: subscription.endpoint,
+          sessionId: sessionIdRef.current,
+          active: false,
+        }, token).catch(() => {});
         try {
           await call('/api/push/unsubscribe', { endpoint: subscription.endpoint }, token);
         } catch {
@@ -150,6 +233,7 @@ export function WicketAlerts({ token }) {
         }
         await subscription.unsubscribe();
       }
+      setSubscriptionEndpoint('');
       setText(serverCleanupFailed
         ? 'Alerts are off on this device; server cleanup failed.'
         : 'Wicket alerts are off.');
@@ -182,6 +266,13 @@ export function WicketAlerts({ token }) {
     });
     try {
       const registration = await navigator.serviceWorker.ready;
+      const subscription = await registration.pushManager?.getSubscription();
+      if (!subscription) throw Error('Enable wicket alerts on this device first.');
+      await call('/api/push/session', {
+        endpoint: subscription.endpoint,
+        sessionId: sessionIdRef.current,
+        active: true,
+      }, token);
       const previous = await registration.getNotifications?.({ tag: 'krikbuzz-test' }) || [];
       previous.forEach((notification) => notification.close());
       await registration.showNotification('Krikbuzz test alert', {

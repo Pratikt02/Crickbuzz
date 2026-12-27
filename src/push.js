@@ -1,6 +1,8 @@
 import webpush from 'web-push';
 
-export function createPush(env, Subscriptions) {
+const ACTIVE_SESSION_TTL_MS = 2 * 60 * 1000;
+
+export function createPush(env, Subscriptions, PushSessions) {
   const publicKey = env.VAPID_PUBLIC_KEY;
   if (publicKey && env.VAPID_PRIVATE_KEY) {
     webpush.setVapidDetails(`mailto:${env.ADMIN_EMAIL || 'admin@example.com'}`, publicKey, env.VAPID_PRIVATE_KEY);
@@ -34,10 +36,35 @@ export function createPush(env, Subscriptions) {
         { upsert: true },
       );
     },
+    async heartbeat(endpoint, sessionId, userId) {
+      const ownsSubscription = await Subscriptions.findOne(
+        { endpoint, userId },
+        { projection: { _id: 1 } },
+      );
+      if (!ownsSubscription) return false;
+
+      await PushSessions.updateOne(
+        { endpoint, sessionId },
+        {
+          $set: {
+            endpoint,
+            sessionId,
+            userId,
+            expiresAt: new Date(Date.now() + ACTIVE_SESSION_TTL_MS),
+          },
+        },
+        { upsert: true },
+      );
+      return true;
+    },
+    async stopSession(endpoint, sessionId, userId) {
+      await PushSessions.deleteOne({ endpoint, sessionId, userId });
+    },
     async remove(endpoint) {
       const url = new URL(endpoint);
       if (url.protocol !== 'https:' || !allowed.test(url.hostname)) throw new Error('Unsupported push service');
       await Subscriptions.deleteOne({ endpoint });
+      await PushSessions.deleteMany({ endpoint });
     },
     async wicket(ball) {
       if (!enabled) {
@@ -51,21 +78,38 @@ export function createPush(env, Subscriptions) {
         tag: `wicket-${ball.seq}`,
         url: '/',
       });
-      const all = await Subscriptions.find({}, { projection: { _id: 0, endpoint: 1, keys: 1 } }).toArray();
-      if (all.length === 0) {
-        console.warn('Wicket push skipped: no browser subscriptions are saved.');
+      const now = new Date();
+      const sessions = await PushSessions.find(
+        { expiresAt: { $gt: now } },
+        { projection: { _id: 0, endpoint: 1 } },
+      ).toArray();
+      const endpoints = [...new Set(sessions.map((session) => session.endpoint))];
+      if (!endpoints.length) {
+        console.info('Wicket push skipped: no active Krikbuzz browser sessions.');
         return;
       }
 
-      const results = await Promise.all(all.map((subscription) => deliver(subscription, payload)));
+      const activeSubscriptions = await Subscriptions.find(
+        { endpoint: { $in: endpoints } },
+        { projection: { _id: 0, endpoint: 1, keys: 1 } },
+      ).toArray();
+      if (!activeSubscriptions.length) return;
+
+      const results = await Promise.all(activeSubscriptions.map((subscription) => deliver(subscription, payload)));
       const accepted = results.filter(Boolean).length;
 
-      console.info(`Wicket push accepted by ${accepted}/${all.length} push service(s).`);
+      console.info(`Wicket push accepted by ${accepted}/${activeSubscriptions.length} active push service(s).`);
     },
     async test(userId) {
       if (!enabled) throw new Error('Wicket push is not configured on this server.');
+      const sessions = await PushSessions.find(
+        { userId, expiresAt: { $gt: new Date() } },
+        { projection: { _id: 0, endpoint: 1 } },
+      ).toArray();
+      const endpoints = [...new Set(sessions.map((session) => session.endpoint))];
+      if (!endpoints.length) return { accepted: 0, total: 0 };
       const subscriptions = await Subscriptions.find(
-        { userId },
+        { userId, endpoint: { $in: endpoints } },
         { projection: { _id: 0, endpoint: 1, keys: 1 } },
       ).toArray();
       if (!subscriptions.length) return { accepted: 0, total: 0 };

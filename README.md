@@ -15,13 +15,13 @@ Krikbuzz LIVE is a mobile-first cricket match centre with a continuously running
 - Bowling spell analysis with legal overs, economy, dot-ball rate, wickets, and boundary count.
 - A match timeline for wickets, simulated reviews, batter/team milestones, innings breaks, and match completion.
 - A match winner fan poll and one five-point cricket quiz per fan per over; quiz points are tracked separately from Your Call standings.
-- Wicket push notifications that can appear while the site is backgrounded, plus optional innings summaries. The notification uses the device/browser's normal alert sound when notifications are allowed to make sound.
+- Wicket push notifications that stay active while the site is open, including a background tab, plus optional innings summaries. Closed sessions stop receiving pushes and resume automatically when the site is reopened.
 - Fan and admin accounts. Admins can manually simulate a delivery and provide a commentary override.
 
 ## Stack
 
 - Node.js 22 or newer, Express 5, and native WebSockets through `ws`.
-- MongoDB for users, balls, predictions, chat, summaries, push subscriptions, and simulator coordination.
+- MongoDB for users, balls, predictions, chat, summaries, push subscriptions and active browser sessions, and simulator coordination.
 - React 18 and Vite for the web client.
 - Optional Redis pub/sub for low-latency cross-instance chat, prediction, and leaderboard fan-out; stored balls are relayed from MongoDB when Redis is absent.
 - Optional Groq API integration for question classification, chat moderation, and innings summaries. Ball commentary itself uses local templates and does not wait on an LLM.
@@ -83,7 +83,7 @@ Copy `.env.example` to `.env` for local development. Keep `.env` out of Git and 
 
 An admin account is provisioned only when both `ADMIN_EMAIL` and `ADMIN_PASSWORD` are set. Normal signups always receive the `fan` role.
 
-To receive wicket alerts, sign in and enable alerts on each device. The server needs both VAPID keys, and the browser or installed PWA needs notification permission. Wicket alerts use the platform notification sound; the operating system can still silence them through notification or focus settings.
+To receive wicket alerts, sign in and enable alerts on each device. The server needs both VAPID keys, and the browser or installed PWA needs notification permission. The page renews its active session every 20 seconds; closing the tab ends that session when the browser reports the close, and a two-minute expiry handles force-closed browser processes. A background tab remains eligible for alerts while its session is active. Wicket alerts use the platform notification sound; the operating system can still silence them through notification or focus settings.
 
 ## API and live events
 
@@ -111,7 +111,8 @@ All routes below are served by the same Node server. Routes that change user dat
 | `POST /api/matches/demo/quiz` | Fan | Accepts `{ "game", "innings", "over", "choice" }`; one answer per fan per over, worth five points when correct. |
 | `GET /api/push/key` | Public | Returns the VAPID public key or `null` when push is not configured. |
 | `POST /api/push/subscribe` | Fan | Saves a browser push subscription. |
-| `POST /api/push/test` | Fan | Sends a test push to the caller's saved devices. |
+| `POST /api/push/session` | Fan | Renews or ends the caller’s active tab session for a saved push subscription. |
+| `POST /api/push/test` | Fan | Sends a test push to the caller's active devices. |
 | `POST /api/push/unsubscribe` | Fan | Removes a browser push subscription by endpoint. |
 | `POST /api/matches/demo/simulate` | Admin | Records one simulated delivery; optional `{ "commentary" }` overrides the template. |
 

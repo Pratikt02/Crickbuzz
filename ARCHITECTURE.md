@@ -26,7 +26,7 @@ The client and API are served from the same origin in production. During develop
 | `src/domain/summary.js` | Derives innings facts and checks numbers in optional generated summary text against those facts. |
 | `src/domain/insights.js` | Builds timeline events from stored balls and selects deterministic per-over quiz questions. |
 | `src/bus.js` | In-process event delivery without Redis; Redis pub/sub when `REDIS_URL` is configured. |
-| `src/push.js` | Validates and stores web-push subscriptions and sends background wicket notifications when VAPID keys are configured. |
+| `src/push.js` | Validates web-push subscriptions, tracks active browser sessions, and sends wicket notifications only to active sessions when VAPID keys are configured. |
 
 ## Ball lifecycle and score correctness
 
@@ -38,7 +38,7 @@ The client and API are served from the same origin in production. During develop
 
 The automatic simulator uses a three-second interval. Actual delivery timing depends on process availability and database response time; the interval is not a real-world ball clock.
 
-On a wicket, the server sends a Web Push payload to saved subscriptions. The service worker shows a persistent system notification with sound enabled and focuses or opens the app when the notification is clicked. The browser/OS chooses the actual sound and can suppress it through its notification settings.
+On a wicket, the server sends a Web Push payload only to subscriptions with an unexpired active browser session. Each open page renews its session every 20 seconds; page close removes that tab session when the browser reports it, and a two-minute MongoDB TTL expiry cleans up sessions after force-closing or process suspension. Tabs using the same browser subscription have separate session IDs, so closing one tab does not silence another. Reopening the site restores the subscription and starts a new session. The service worker shows a persistent system notification and focuses or opens the app when clicked. The browser/OS chooses the actual sound and can suppress it through its notification settings.
 
 ## WebSocket replay and fan-out
 
@@ -60,6 +60,7 @@ The database name is fixed in `src/server.js` as `krikbuzz`.
 | `fan-polls` | One current match-winner vote per user and game; updates replace that user's choice. |
 | `quiz-answers` | One answer per user, game, innings, and over, including correctness and points. Startup replaces the earlier one-per-game unique index when upgrading. |
 | `subscriptions` | Browser push subscription endpoints and keys, used for wicket notifications. |
+| `push-sessions` | One active session per open tab and push endpoint. A TTL index expires sessions two minutes after their last heartbeat. |
 | `runtime` | Atomic ball sequence and simulator lease documents shared across app instances. |
 
 When the simulated game advances, the server prunes balls, predictions, poll votes, quiz answers, and summaries older than the retained recent-game window. Chat retention is separate and lasts 30 days. MongoDB TTL deletion is asynchronous, so expiry is not guaranteed to happen at the exact expiration millisecond.
