@@ -343,6 +343,7 @@ function getOpenOver() {
 }
 
 const clients = new Map();
+let latestDispatchedBallSequence = lastBall?.seq || 0;
 
 const push = createPush(env, database.collection('subscriptions'));
 
@@ -374,7 +375,11 @@ async function summarise(balls) {
 }
 
 function deliverLocal(message) {
-  if (!isSimulatorLeader && message.type === 'ball') follow(message);
+  if (message.type === 'ball') {
+    if (message.seq <= latestDispatchedBallSequence) return;
+    latestDispatchedBallSequence = message.seq;
+    if (!isSimulatorLeader) follow(message);
+  }
   const serialized = JSON.stringify(message);
 
   for (const [socket, replayQueue] of clients) {
@@ -387,6 +392,31 @@ function deliverLocal(message) {
 }
 
 const broadcast = await createBus(env.REDIS_URL, deliverLocal);
+
+/*
+ * When Redis pub/sub is not configured, follow balls written by another
+ * server from MongoDB and fan them out to sockets connected to this process.
+ * This keeps localhost and the deployed app in sync when they share MongoDB.
+ */
+if (!env.REDIS_URL) {
+  let storedBallSyncInFlight = false;
+  setInterval(async () => {
+    if (storedBallSyncInFlight) return;
+    storedBallSyncInFlight = true;
+    try {
+      const missedBalls = await getBallsAfter(lastBall?.seq || 0);
+      for (const ball of missedBalls) {
+        if (ball.seq <= (lastBall?.seq || 0)) continue;
+        follow(ball);
+        deliverLocal({ ...ball, open: getOpenOver() });
+      }
+    } catch (error) {
+      console.error('Cross-instance ball sync failed:', error.message);
+    } finally {
+      storedBallSyncInFlight = false;
+    }
+  }, 500);
+}
 
 async function pruneOldGames() {
   const oldestGameToKeep = currentInnings.game - 3;

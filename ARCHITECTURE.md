@@ -19,7 +19,7 @@ The client and API are served from the same origin in production. During develop
 | --- | --- |
 | `client/src/App.jsx` | Match Centre interface, scorecard, predictions, chat, Ask the match, alerts, summaries, and estimated win chance. |
 | `client/src/useMatch.js` | Initial HTTP load, WebSocket connection, sequence-based reconnect, and client state for match/chat/leaderboard events. |
-| `src/server.js` | MongoDB indexes and data access, auth, REST routes, simulator, scoring, WebSocket replay/fan-out, predictions, chat, and Ask the match. |
+| `src/server.js` | MongoDB indexes and data access, auth, REST routes, simulator, scoring, WebSocket replay/fan-out, MongoDB ball relay, predictions, chat, and Ask the match. |
 | `src/domain/cricket.js` | Cricket scorecard calculations, innings transitions, run buckets, prediction points, and win-chance heuristic. |
 | `src/utils/commentaryGenerator.js` | Short local commentary templates for runs, wickets, wides, and no-balls; accepts an admin-provided override. |
 | `src/domain/summary.js` | Derives innings facts and checks numbers in optional generated summary text against those facts. |
@@ -40,7 +40,7 @@ The automatic simulator uses a three-second interval. Actual delivery timing dep
 
 The client tracks the largest ball sequence it has processed and connects to `/ws?matchId=demo&since=<seq>`. The server reads all persisted balls with `seq > since`, ordered ascending. It queues messages that arrive while replay is being read, removes queued ball messages already covered by replay, sends the replay first, then switches that socket to live delivery. The client filters any duplicate sequence as an additional guard.
 
-With one server, events are delivered to its connected sockets in process. With `REDIS_URL`, a Redis publisher and subscriber relay messages across server instances. MongoDB remains the durable source for missed-ball replay; Redis is the live relay, not the ball store. Configure one shared Redis URL and one shared JWT secret for every instance.
+With one server, events are delivered to its connected sockets in process. With `REDIS_URL`, a Redis publisher and subscriber relay messages across server instances. Without Redis, each server polls MongoDB every 500 ms for newly stored balls and fans them out to its local sockets; chat, prediction, and leaderboard events remain process-local. MongoDB remains the durable source for missed-ball replay; Redis is the lower-latency relay for all event types. Configure one shared Redis URL and one shared JWT secret for every instance when cross-instance chat and prediction updates are required.
 
 ## MongoDB collections
 
@@ -91,7 +91,7 @@ For more than one server instance:
 - Leave `SIMULATOR` enabled on at least one instance. The MongoDB lease prevents multiple enabled instances from owning the simulator at once; instances with `SIMULATOR=off` do not try to lead.
 - Keep the health check at `/api/health`.
 
-If Redis is not configured, WebSocket broadcasts only reach clients on the same process. Replay remains available from MongoDB when a client reconnects to a process that has current database state. The current rate limiter is process-local and is not shared by Redis.
+If Redis is not configured, ball broadcasts are relayed by MongoDB polling, while chat, prediction, and leaderboard broadcasts reach only clients on the same process. Replay remains available from MongoDB when a client reconnects. The current rate limiter is process-local and is not shared by Redis.
 
 ## Current boundaries
 

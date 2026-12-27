@@ -18,7 +18,7 @@ Krikbuzz LIVE is a mobile-first cricket match centre with a continuously running
 - Node.js 22 or newer, Express 5, and native WebSockets through `ws`.
 - MongoDB for users, balls, predictions, chat, summaries, push subscriptions, and simulator coordination.
 - React 18 and Vite for the web client.
-- Optional Redis pub/sub for WebSocket fan-out across server instances.
+- Optional Redis pub/sub for low-latency cross-instance chat, prediction, and leaderboard fan-out; stored balls are relayed from MongoDB when Redis is absent.
 - Optional Groq API integration for question classification, chat moderation, and innings summaries. Ball commentary itself uses local templates and does not wait on an LLM.
 
 ## Run locally
@@ -70,7 +70,7 @@ Copy `.env.example` to `.env` for local development. Keep `.env` out of Git and 
 | `ADMIN_EMAIL` | Optional | Email to create or promote to the admin role at startup. Used with `ADMIN_PASSWORD`. |
 | `ADMIN_PASSWORD` | Optional | Password set for the configured admin email at startup. |
 | `SIMULATOR` | No | `off` disables the automatic simulator on that instance. Any other value, including the default `on`, enables lease attempts. |
-| `REDIS_URL` | No | Redis connection string for cross-instance pub/sub. Without it, live events reach clients connected to the same process only. |
+| `REDIS_URL` | No | Redis connection string for cross-instance chat, prediction, and leaderboard pub/sub. Without it, persisted balls are relayed from MongoDB to each server's local sockets; other live events remain process-local. |
 | `GROQ_API_KEY` | No | Enables optional Groq-backed question classification, chat moderation, and innings summary text. Local fallbacks remain available when omitted or unavailable. |
 | `LLM_MODEL` | No | Groq model name. The server has a default if this is blank. |
 | `VAPID_PUBLIC_KEY` | No | Public VAPID key for browser push notifications. Configure together with the private key. |
@@ -113,7 +113,7 @@ Connect to `ws(s)://<host>/ws?matchId=demo&since=<seq>` to receive live messages
 5. Set the health check path to `/api/health` if Render offers that setting. The Dockerfile builds the client and starts the API server.
 6. Open the deployed URL and check that `/api/health` returns `{"status":"ok"}` and the match page receives new balls.
 
-On a multi-instance deployment, configure the same `REDIS_URL` and `JWT_SECRET` on every instance. MongoDB coordinates which instance simulates the match; Redis relays events between instances. A free instance may sleep while idle, so it cannot guarantee uninterrupted always-on simulation or low-latency delivery after sleep.
+On a multi-instance deployment, configure the same `REDIS_URL` and `JWT_SECRET` on every instance. MongoDB coordinates which instance simulates the match; Redis relays chat, prediction, and leaderboard events between instances. If Redis is absent, each server polls MongoDB every 500 ms for new balls and relays them to its connected fans. A free instance may sleep while idle, so it cannot guarantee uninterrupted always-on simulation or low-latency delivery after sleep.
 
 ## Project checks
 

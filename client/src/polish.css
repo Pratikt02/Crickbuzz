@@ -225,3 +225,132 @@ header li.out { background: #ef4444; color: #fff; }
   .win-probability-track i { transition: none; }
   .chit-burst { display: none; }
 }
+
+/* Phone layout: keep the page within the viewport and let only intentional
+   rails and score tables scroll horizontally. */
+html, body, #root { width: 100%; min-width: 0; }
+#root { overflow-x: clip; }
+
+@media (max-width: 38rem) {
+  nav {
+    min-width: 0;
+    gap: .4rem;
+    padding: .5rem .65rem;
+  }
+  nav > strong { min-width: 0; }
+  nav .connection-status {
+    flex: none;
+    margin-left: auto;
+    white-space: nowrap;
+    font-size: .55rem;
+  }
+  nav > button {
+    flex: none;
+    padding: .42rem .58rem !important;
+    font-size: .65rem;
+  }
+  .site-nav-wrap { top: 3.55rem; }
+  .site-nav { min-width: 0; padding-inline: .7rem; }
+
+  .live-match-rail {
+    min-width: 0;
+    flex-wrap: wrap;
+    gap: .35rem .5rem;
+    padding: .45rem .7rem;
+  }
+  .live-match-rail > * { min-width: 0; }
+  .live-match-rail > button {
+    flex: 1 1 100%;
+    width: 100%;
+    justify-content: space-between;
+    gap: .25rem;
+    padding: .4rem .45rem;
+    font-size: .62rem;
+  }
+  .live-match-rail > button small { margin-left: 0; padding-left: .35rem; }
+
+  header .wrap, main.wrap { width: 100%; padding-inline: .75rem; }
+  main.wrap { gap: .8rem; }
+  main > *, .match-center-left, .match-feed-panel, main > aside,
+  main > aside > section, .match-ask-panel { min-width: 0; }
+  .section-heading { align-items: center; gap: .5rem; }
+  .section-heading h2 { font-size: 1.55rem; }
+  .ball-count { flex: none; font-size: .58rem; }
+
+  .match-meta { min-width: 0; flex-wrap: wrap; gap: .35rem .5rem; font-size: .66rem; }
+  .match-meta .innings-tag { margin-left: auto; }
+  .match-topline { min-width: 0; }
+  .match-topline .match-kicker { min-width: 0; flex-wrap: wrap; row-gap: .15rem; }
+  .match-topline .match-actions { max-width: 100%; flex-wrap: wrap; }
+  .match-actions button { min-height: 2.35rem; }
+  .score { min-width: 0; }
+  .score .runs { font-size: clamp(3.35rem, 16vw, 4.25rem); }
+  .score-context { gap: .35rem .75rem; }
+  .score-context > span { min-width: 0; }
+  .win-probability-row { grid-template-columns: minmax(3.3rem, auto) minmax(2rem, 1fr) minmax(3.3rem, auto); gap: .4rem; }
+  .crease { gap: .35rem; }
+  .crease > span { max-width: 100%; padding: .35rem .5rem; }
+  header ol { gap: .32rem; }
+  header ol li { flex: none; width: 2rem; height: 2rem; }
+  .last-delivery { min-width: 0; gap: .35rem .5rem; }
+  .last-delivery > span:last-child { min-width: 0; overflow-wrap: anywhere; }
+
+  .match-feed-panel { padding: .7rem; }
+  .match-feed-panel .panel-heading { min-width: 0; }
+  .match-feed-panel .panel-heading > div { min-width: 0; }
+  .match-feed-panel .tabs { min-width: 0; gap: .45rem; }
+  .match-feed-panel .tabs button { min-width: 0; padding-inline: .1rem; }
+  .match-feed-panel .feed li {
+    min-width: 0;
+    grid-template-columns: 2.65rem 1.9rem minmax(0, 1fr);
+    gap: .4rem;
+    padding-inline: .3rem;
+  }
+  .match-feed-panel .feed time { white-space: nowrap; font-size: .68rem; }
+  .match-feed-panel .feed i { width: 1.9rem; height: 1.9rem; }
+  .match-feed-panel .feed p { min-width: 0; overflow-wrap: anywhere; font-size: .82rem; }
+  .match-feed-panel .scroll { max-width: 100%; overscroll-behavior-x: contain; }
+  .match-feed-panel table { min-width: 22rem; }
+  .match-ask-panel { padding: .85rem; }
+
+  main > aside { display: grid; gap: .75rem; }
+  main > aside > section { padding: .9rem; }
+  .wicket-alert-card { gap: .4rem; }
+  .wicket-alert-copy { overflow-wrap: anywhere; }
+  .picks { gap: .35rem; }
+  .picks button { min-width: 0; padding-inline: .35rem; }
+  .prediction-history li { gap: .35rem; }
+  .stands-heading { gap: .5rem; }
+  .chat-meta { min-width: 0; flex-wrap: wrap; }
+  .chat-meta time { margin-left: 0; }
+  .chat { height: 15.5rem; max-height: 15.5rem; }
+  .chat-compose input, .ask-compose input { min-width: 0; font-size: 16px; }
+  .chat-count { font-size: .5rem; }
+  .ask-footer { align-items: flex-start; flex-wrap: wrap; }
+  .ask-footer > span { flex: 1 1 100%; }
+  .ask-footer > div { max-width: 100%; text-align: left; }
+  .ask-more .ask-suggestions { grid-template-columns: minmax(0, 1fr); }
+
+  .wicket-live-toast, .prediction-win-toast {
+    left: .65rem;
+    right: .65rem;
+    width: auto;
+    max-width: calc(100vw - 1.3rem);
+  }
+  .wicket-live-toast { top: calc(4.1rem + env(safe-area-inset-top)); }
+  .prediction-win-toast { bottom: calc(.75rem + env(safe-area-inset-bottom)); }
+}
+
+@media (max-width: 22rem) {
+  nav { gap: .3rem; padding-inline: .5rem; }
+  nav .brand-lockup { gap: .22rem; }
+  nav .brand-mark { width: 1.75rem; height: 1.75rem; }
+  nav .brand-name { font-size: 1.02rem; }
+  nav .brand-lockup > .brand-live { padding-inline: .2rem; font-size: .42rem; }
+  nav .connection-status { font-size: .5rem; }
+  nav > button { padding-inline: .45rem !important; font-size: .6rem; }
+  .live-match-rail > button { gap: .16rem; font-size: .58rem; }
+  .live-match-rail > button small { font-size: .46rem; }
+  .match-feed-panel .feed li { grid-template-columns: 2.4rem 1.75rem minmax(0, 1fr); gap: .3rem; }
+  .match-feed-panel .feed i { width: 1.75rem; height: 1.75rem; }
+}

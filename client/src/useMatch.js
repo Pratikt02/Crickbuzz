@@ -27,6 +27,8 @@ export function useMatch() {
   useEffect(() => {
     let socket;
     let reconnectTimer;
+    let catchUpTimer;
+    let catchUpInFlight = false;
     let stopped = false;
     let sequence = 0;
     let reconnectDelay = 500;
@@ -44,6 +46,39 @@ export function useMatch() {
         ),
       );
     }
+
+    async function catchUp() {
+      if (stopped || catchUpInFlight || document.visibilityState === 'hidden') return;
+      catchUpInFlight = true;
+      try {
+        const [ballData, matchData] = await Promise.all([
+          call(`${api}balls?since=${sequence}`),
+          call('/api/matches'),
+        ]);
+        if (stopped) return;
+        // Replay at the same pace as the simulator so a short disconnect does
+        // not make several deliveries appear in one scoreboard jump.
+        appendBalls((ballData.balls || []).slice(0, 1));
+        const nextOpen = matchData.matches?.[0]?.open;
+        if (nextOpen) {
+          setOpen((current) => current
+            && current.game === nextOpen.game
+            && current.innings === nextOpen.innings
+            && current.over === nextOpen.over
+            ? current
+            : nextOpen);
+        }
+      } catch {
+        // WebSocket stays the fast path; try durable replay again on the next tick.
+      } finally {
+        catchUpInFlight = false;
+      }
+    }
+
+    function onVisibilityChange() {
+      if (document.visibilityState === 'visible') catchUp();
+    }
+    document.addEventListener('visibilitychange', onVisibilityChange);
 
     function connect() {
       const protocol = location.protocol === 'https:' ? 'wss' : 'ws';
@@ -112,6 +147,7 @@ export function useMatch() {
         setChat(chatData.messages);
         setRanks(leaderboardData.leaderboard);
         connect();
+        catchUpTimer = window.setInterval(catchUp, 3000);
       } catch {
         if (!stopped) {
           const saved = JSON.parse(localStorage.getItem('scorecard') || '[]');
@@ -127,6 +163,8 @@ export function useMatch() {
     return () => {
       stopped = true;
       clearTimeout(reconnectTimer);
+      clearInterval(catchUpTimer);
+      document.removeEventListener('visibilitychange', onVisibilityChange);
       socket?.close();
     };
   }, []);
