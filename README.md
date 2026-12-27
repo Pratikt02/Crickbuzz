@@ -7,10 +7,15 @@ Krikbuzz LIVE is a mobile-first cricket match centre with a continuously running
 - Live scorecard with runs, wickets, legal-ball overs, run rate, batter and bowler details, and a win-chance estimate.
 - A ball simulator that attempts a delivery every three seconds, stores each delivery with a globally increasing sequence number, and sends updates over WebSockets.
 - Sequence-based replay when a browser reconnects, so it can request balls after its last received sequence.
-- Over-run predictions, one pick per fan per over, automatic scoring, and a points leaderboard.
+- Over-run predictions, one pick per fan per over, automatic scoring, and a leaderboard in Your Call based only on prediction points.
+- A separate personal quiz-points total in the quiz card; quiz points do not affect the Your Call leaderboard.
 - Fan chat with a five-message-per-ten-second per-user limit, basic abuse checks, optional Groq moderation, and real-time delivery.
 - Free-text “Ask the match” answers grounded in the current innings scorebook.
-- Optional browser wicket notifications and innings summaries.
+- Wagon wheel and pitch map driven by shot and delivery-location metadata saved with each simulated ball.
+- Bowling spell analysis with legal overs, economy, dot-ball rate, wickets, and boundary count.
+- A match timeline for wickets, simulated reviews, batter/team milestones, innings breaks, and match completion.
+- A match winner fan poll and one five-point cricket quiz per fan per over; quiz points are tracked separately from Your Call standings.
+- Wicket push notifications that can appear while the site is backgrounded, plus optional innings summaries. The notification uses the device/browser's normal alert sound when notifications are allowed to make sound.
 - Fan and admin accounts. Admins can manually simulate a delivery and provide a commentary override.
 
 ## Stack
@@ -78,6 +83,8 @@ Copy `.env.example` to `.env` for local development. Keep `.env` out of Git and 
 
 An admin account is provisioned only when both `ADMIN_EMAIL` and `ADMIN_PASSWORD` are set. Normal signups always receive the `fan` role.
 
+To receive wicket alerts, sign in and enable alerts on each device. The server needs both VAPID keys, and the browser or installed PWA needs notification permission. Wicket alerts use the platform notification sound; the operating system can still silence them through notification or focus settings.
+
 ## API and live events
 
 All routes below are served by the same Node server. Routes that change user data require `Authorization: Bearer <token>` unless noted otherwise.
@@ -97,12 +104,18 @@ All routes below are served by the same Node server. Routes that change user dat
 | `POST /api/matches/demo/chat` | Fan | Accepts `{ "text" }`; rejects blocked messages with HTTP 422 and rate-limited messages with HTTP 429. |
 | `POST /api/matches/demo/ask` | Fan | Accepts `{ "question" }`; returns `{ "answer" }` based on the current innings data. |
 | `GET /api/matches/demo/summary` | Public | Returns the latest stored innings summary, when available. |
+| `GET /api/matches/demo/timeline` | Public | Returns recent wickets, simulated reviews, milestones, and innings events derived from stored balls. |
+| `GET /api/matches/demo/fan-poll` | Fan | Returns match winner vote counts and the caller’s current vote. |
+| `POST /api/matches/demo/fan-poll` | Fan | Accepts `{ "choice": "India" }` or `{ "choice": "Australia" }`; a fan can change their vote. |
+| `GET /api/matches/demo/quiz` | Fan | Returns the current over’s quiz and any answer already submitted by the caller. |
+| `POST /api/matches/demo/quiz` | Fan | Accepts `{ "game", "innings", "over", "choice" }`; one answer per fan per over, worth five points when correct. |
 | `GET /api/push/key` | Public | Returns the VAPID public key or `null` when push is not configured. |
 | `POST /api/push/subscribe` | Fan | Saves a browser push subscription. |
+| `POST /api/push/test` | Fan | Sends a test push to the caller's saved devices. |
 | `POST /api/push/unsubscribe` | Fan | Removes a browser push subscription by endpoint. |
 | `POST /api/matches/demo/simulate` | Admin | Records one simulated delivery; optional `{ "commentary" }` overrides the template. |
 
-Connect to `ws(s)://<host>/ws?matchId=demo&since=<seq>` to receive live messages. Ball events use `{"type":"ball","seq":...}` and include scorecard state and the next open prediction over. Reconnect with the last processed sequence to replay missed deliveries before continuing with live events. Chat and leaderboard updates are also sent through the WebSocket.
+Connect to `ws(s)://<host>/ws?matchId=demo&since=<seq>` to receive live messages. Ball events use `{"type":"ball","seq":...}` and include scorecard state and the next open prediction over. Reconnect with the last processed sequence to replay missed deliveries before continuing with live events. Chat, poll count, and leaderboard updates are also sent through the WebSocket.
 
 ## Deploy on Render
 
@@ -129,6 +142,7 @@ They run the unit/summary and API contract suites, respectively.
 ## Scope and notes
 
 - The current match is generated demo data. It is not an official score feed, and the project currently exposes one match id: `demo`.
+- Wagon wheel and pitch map locations are generated by the simulator; they are illustrative demo placements, not tracking data from a real match.
 - The displayed win chance is a score-based estimate from the project’s own heuristic, not an official prediction or betting metric.
 - Chat messages expire after 30 days through a MongoDB TTL index. Old ball data, predictions, and summaries are pruned as later simulated games complete; the most recent game history is retained for replay.
 - Chat rate limiting is held in server memory, so it is per process and resets when that process restarts. Redis currently handles event fan-out, not distributed rate limiting.

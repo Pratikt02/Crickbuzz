@@ -21,6 +21,7 @@ import {
   score,
 } from './domain/cricket.js';
 import { inningsFacts, onlyKnownNumbers } from './domain/summary.js';
+import { buildMatchTimeline, isQuizAnswerCorrect, quizForOver } from './domain/insights.js';
 import { createBus } from './bus.js';
 import { createPush } from './push.js';
 import { generateDescriptiveCommentary } from './utils/commentaryGenerator.js';
@@ -50,7 +51,17 @@ const Balls = database.collection('balls');
 const Predictions = database.collection('preds');
 const Chat = database.collection('chat');
 const Summaries = database.collection('summaries');
+const FanPolls = database.collection('fan-polls');
+const QuizAnswers = database.collection('quiz-answers');
 const Runtime = database.collection('runtime');
+
+// Older builds limited quiz answers to one per game. Replace that index so
+// each fan can answer one quiz per over without removing stored answers.
+try {
+  await QuizAnswers.dropIndex('game_1_user_1');
+} catch (error) {
+  if (![26, 27].includes(error.code)) throw error;
+}
 
 await Promise.all([
   Users.createIndex({ email: 1 }, { unique: true }),
@@ -61,6 +72,8 @@ await Promise.all([
     { user: 1, game: 1, innings: 1, over: 1 },
     { unique: true },
   ),
+  FanPolls.createIndex({ game: 1, user: 1 }, { unique: true }),
+  QuizAnswers.createIndex({ game: 1, innings: 1, over: 1, user: 1 }, { unique: true }),
 ]);
 
 const publicDocument = { projection: { _id: 0 } };
@@ -424,6 +437,8 @@ async function pruneOldGames() {
   await Promise.all([
     Balls.deleteMany({ game: { $lt: oldestGameToKeep } }),
     Predictions.deleteMany({ game: { $lt: oldestGameToKeep } }),
+    FanPolls.deleteMany({ game: { $lt: oldestGameToKeep } }),
+    QuizAnswers.deleteMany({ game: { $lt: oldestGameToKeep } }),
     Summaries.deleteMany({ game: { $lt: oldestGameToKeep } }),
   ]);
 }
@@ -459,6 +474,45 @@ async function deliverBall({ customNote = '' } = {}) {
       : !extra && runs === 6
         ? 'SIX'
         : 'NORMAL';
+  const batterRuns = runs - (extra ? 1 : 0);
+  const shotZones = [
+    { name: 'Long-off', angle: -135 },
+    { name: 'Cover', angle: -90 },
+    { name: 'Point', angle: -45 },
+    { name: 'Third man', angle: 0 },
+    { name: 'Fine leg', angle: 45 },
+    { name: 'Square leg', angle: 90 },
+    { name: 'Mid-wicket', angle: 135 },
+    { name: 'Long-on', angle: 180 },
+  ];
+  const shotZone = shotZones[Math.random() * shotZones.length | 0];
+  const pitchLines = [
+    { label: 'Wide outside off', x: 94 },
+    { label: 'Outside off', x: 77 },
+    { label: 'Off stump', x: 64 },
+    { label: 'Middle', x: 50 },
+    { label: 'Leg stump', x: 36 },
+    { label: 'Down leg', x: 20 },
+  ];
+  const pitchLine = pitchLines[Math.random() * pitchLines.length | 0];
+  const pitchLengths = [
+    { label: 'Short', y: 25 },
+    { label: 'Good length', y: 48 },
+    { label: 'Full', y: 70 },
+    { label: 'Yorker', y: 86 },
+  ];
+  const pitchLength = pitchLengths[Math.random() * pitchLengths.length | 0];
+  const review = wicket && Math.random() < 0.12
+    ? 'Simulated batting review: the on-field out decision stands.'
+    : null;
+  const shot = wicket || extra === 'wd'
+    ? null
+    : {
+        zone: shotZone.name,
+        angle: shotZone.angle + Math.random() * 24 - 12,
+        distance: batterRuns >= 6 ? 94 : batterRuns >= 4 ? 76 : batterRuns >= 2 ? 55 : batterRuns ? 36 : 14,
+        runs: batterRuns,
+      };
 
   const ball = {
     type: 'ball',
@@ -473,7 +527,10 @@ async function deliverBall({ customNote = '' } = {}) {
     runs,
     extra,
     wicket,
+    review,
     legal: !extra,
+    pitch: { line: pitchLine.label, length: pitchLength.label, x: pitchLine.x, y: pitchLength.y },
+    shot,
     commentary: generateDescriptiveCommentary({
       bowler,
       batter,
@@ -564,20 +621,14 @@ function bowl(options) {
   return queueMatchAction(() => deliverBall(options));
 }
 
-function getLeaderboard() {
+async function getLeaderboard() {
   return Predictions.aggregate([
     { $match: { pts: { $ne: null } } },
-    {
-      $group: {
-        _id: '$user',
-        name: { $first: '$name' },
-        points: { $sum: '$pts' },
-      },
-    },
-    { $sort: { points: -1, name: 1 } },
-    { $limit: 20 },
-    { $project: { _id: 0, name: 1, points: 1 } },
-  ]).toArray();
+    { $group: { _id: '$user', name: { $first: '$name' }, points: { $sum: '$pts' } } },
+  ]).toArray().then((items) => items
+    .map(({ name, points: total }) => ({ name, points: total }))
+    .sort((a, b) => b.points - a.points || a.name.localeCompare(b.name))
+    .slice(0, 20));
 }
 
 function getPredictionCounts({ game, innings, over }) {
@@ -589,6 +640,52 @@ function getPredictionCounts({ game, innings, over }) {
     for (const item of items) voteCounts[item._id] = item.count;
     return voteCounts;
   });
+}
+
+async function getFanPoll(game, userId) {
+  const [entries, ownVote] = await Promise.all([
+    FanPolls.aggregate([
+      { $match: { game } },
+      { $group: { _id: '$choice', count: { $sum: 1 } } },
+    ]).toArray(),
+    FanPolls.findOne({ game, user: userId }, { projection: { _id: 0, choice: 1 } }),
+  ]);
+  const counts = { India: 0, Australia: 0 };
+  for (const item of entries) counts[item._id] = item.count;
+  return {
+    game,
+    question: 'Who will win this match?',
+    choices: ['India', 'Australia'],
+    counts,
+    total: counts.India + counts.Australia,
+    userChoice: ownVote?.choice || null,
+  };
+}
+
+async function getMatchQuiz(game, innings, over, userId) {
+  const [existing, total] = await Promise.all([
+    QuizAnswers.findOne(
+      { game, innings, over, user: userId },
+      { projection: { _id: 0, choice: 1, correct: 1, points: 1 } },
+    ),
+    QuizAnswers.aggregate([
+      { $match: { game, user: userId } },
+      { $group: { _id: null, points: { $sum: '$points' } } },
+    ]).toArray(),
+  ]);
+  const quiz = quizForOver(game, innings, over);
+  return {
+    ...quiz,
+    totalPoints: total[0]?.points || 0,
+    result: existing
+      ? {
+          choice: existing.choice,
+          correct: existing.correct,
+          points: existing.points,
+          correctAnswer: quiz.choices.find((choice) => isQuizAnswerCorrect(game, innings, over, choice)),
+        }
+      : null,
+  };
 }
 
 const ANSWER_INTENTS = [
@@ -866,13 +963,28 @@ app.get('/api/matches/:id/balls', async (req, res) => {
 app.get('/api/matches/:id/summary', async (req, res) => {
   res.json({ summary: await Summaries.findOne({}, { projection: { _id: 0 }, sort: { game: -1, innings: -1 } }) });
 });
+app.get('/api/matches/:id/timeline', async (req, res) => {
+  const game = lastBall?.game || currentInnings.game;
+  const balls = await Balls.find({ game }, publicDocument).sort({ seq: 1 }).toArray();
+  res.json({ game, events: buildMatchTimeline(balls) });
+});
 app.get('/api/push/key', (req, res) => res.json({ key: push.publicKey }));
 app.post('/api/push/subscribe', requireAuthentication, async (req, res) => {
   try {
-    await push.save(req.body);
+    await push.save(req.body, req.user._id);
     res.status(201).json({ ok: true });
   } catch {
     sendError(res, 'Could not save the subscription');
+  }
+});
+app.post('/api/push/test', requireAuthentication, async (req, res) => {
+  try {
+    const result = await push.test(req.user._id);
+    if (!result.total) return sendError(res, 'No alert subscription is saved for this account. Enable alerts on this device.', 404);
+    if (!result.accepted) return sendError(res, 'The push service rejected the test alert. Enable alerts again on this device.', 502);
+    res.json(result);
+  } catch (error) {
+    sendError(res, error.message || 'Could not send the test alert.', 503);
   }
 });
 app.post('/api/push/unsubscribe', requireAuthentication, async (req, res) => {
@@ -909,6 +1021,75 @@ app.get('/api/matches/:id/predictions/current', requireAuthentication, async (re
   }).sort({ game: -1, innings: -1, over: -1 }).limit(8).toArray();
   const voteCounts = await getPredictionCounts(openOver);
   res.json({ prediction: prediction || null, history, voteCounts, ...openOver });
+});
+
+app.get('/api/matches/:id/fan-poll', requireAuthentication, async (req, res) => {
+  res.json(await getFanPoll(getOpenOver().game, req.user._id));
+});
+
+app.post('/api/matches/:id/fan-poll', requireAuthentication, async (req, res) => {
+  const { choice } = req.body || {};
+  if (!['India', 'Australia'].includes(choice)) {
+    return sendError(res, 'Choose India or Australia');
+  }
+  const game = getOpenOver().game;
+  await FanPolls.updateOne(
+    { game, user: req.user._id },
+    { $set: { name: req.user.name, choice, at: Date.now() } },
+    { upsert: true },
+  );
+  const poll = await getFanPoll(game, req.user._id);
+  broadcast({ type: 'fan-poll', game, counts: poll.counts, total: poll.total });
+  res.json(poll);
+});
+
+app.get('/api/matches/:id/quiz', requireAuthentication, async (req, res) => {
+  const current = getOpenOver();
+  res.json(await getMatchQuiz(current.game, current.innings, current.over, req.user._id));
+});
+
+app.post('/api/matches/:id/quiz', requireAuthentication, async (req, res) => {
+  const { game, innings, over, choice } = req.body || {};
+  const current = getOpenOver();
+  if (game !== current.game || innings !== current.innings || over !== current.over) {
+    return sendError(res, 'This quiz has expired. Load the current quiz.', 409);
+  }
+  const quiz = quizForOver(game, innings, over);
+  if (typeof choice !== 'string' || !quiz.choices.includes(choice)) {
+    return sendError(res, 'Choose one of the quiz answers');
+  }
+  const correct = isQuizAnswerCorrect(game, innings, over, choice);
+  const answer = {
+    game,
+    innings,
+    over,
+    user: req.user._id,
+    name: req.user.name,
+    choice,
+    correct,
+    points: correct ? 5 : 0,
+    at: Date.now(),
+  };
+  try {
+    await QuizAnswers.insertOne(answer);
+  } catch (error) {
+    if (error.code === 11000) return sendError(res, 'You already answered this over quiz', 409);
+    throw error;
+  }
+  const result = {
+    game,
+    innings,
+    over,
+    choice,
+    correct,
+    points: answer.points,
+    correctAnswer: quiz.choices.find((quizChoice) => isQuizAnswerCorrect(game, innings, over, quizChoice)),
+  };
+  const total = await QuizAnswers.aggregate([
+    { $match: { game, user: req.user._id } },
+    { $group: { _id: null, points: { $sum: '$points' } } },
+  ]).toArray();
+  res.status(201).json({ ...result, totalPoints: total[0]?.points || 0 });
 });
 
 app.post(

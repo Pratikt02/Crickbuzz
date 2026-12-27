@@ -17,30 +17,34 @@ The client and API are served from the same origin in production. During develop
 
 | Component | Responsibility |
 | --- | --- |
-| `client/src/App.jsx` | Match Centre interface, scorecard, predictions, chat, Ask the match, alerts, summaries, and estimated win chance. |
+| `client/src/App.jsx` | Match Centre interface, scorecard, predictions, chat, Ask the match, alerts, summaries, estimated win chance, shot/pitch maps, bowling analysis, and match timeline. |
+| `client/src/Extras.jsx` | Wicket alerts, summaries, voice/text Ask the match, match winner poll, and over quiz. |
 | `client/src/useMatch.js` | Initial HTTP load, WebSocket connection, sequence-based reconnect, and client state for match/chat/leaderboard events. |
 | `src/server.js` | MongoDB indexes and data access, auth, REST routes, simulator, scoring, WebSocket replay/fan-out, MongoDB ball relay, predictions, chat, and Ask the match. |
 | `src/domain/cricket.js` | Cricket scorecard calculations, innings transitions, run buckets, prediction points, and win-chance heuristic. |
 | `src/utils/commentaryGenerator.js` | Short local commentary templates for runs, wickets, wides, and no-balls; accepts an admin-provided override. |
 | `src/domain/summary.js` | Derives innings facts and checks numbers in optional generated summary text against those facts. |
+| `src/domain/insights.js` | Builds timeline events from stored balls and selects deterministic per-over quiz questions. |
 | `src/bus.js` | In-process event delivery without Redis; Redis pub/sub when `REDIS_URL` is configured. |
-| `src/push.js` | Validates and stores web-push subscriptions and sends wicket notifications when VAPID keys are configured. |
+| `src/push.js` | Validates and stores web-push subscriptions and sends background wicket notifications when VAPID keys are configured. |
 
 ## Ball lifecycle and score correctness
 
 1. Every enabled server instance checks a MongoDB lease. One instance owns the lease and simulates; other instances follow the primary instance’s ball messages. The lease expires after ten seconds, allowing another enabled instance to take over if the owner stops renewing it.
 2. Before creating a ball, the simulator refreshes its current innings state from the newest stored delivery. This lets a new leader catch up with the persisted score.
-3. The leader atomically increments the `runtime` sequence counter, constructs the delivery and its scorecard, then inserts the ball into MongoDB. `balls.seq` has a unique index.
+3. The leader atomically increments the `runtime` sequence counter, constructs the delivery, generated pitch/shot location metadata, and scorecard, then inserts the ball into MongoDB. `balls.seq` has a unique index.
 4. The scorecard uses legal deliveries for overs and run rate. Wides and no-balls add runs but do not increment the legal-ball count. After an innings ends, the next innings or demo game begins while the match id remains `demo`.
 5. After persistence, the ball is broadcast. A wicket also triggers optional web push. Completed-over predictions are scored and a leaderboard update is broadcast. An innings end can create a summary asynchronously.
 
 The automatic simulator uses a three-second interval. Actual delivery timing depends on process availability and database response time; the interval is not a real-world ball clock.
 
+On a wicket, the server sends a Web Push payload to saved subscriptions. The service worker shows a persistent system notification with sound enabled and focuses or opens the app when the notification is clicked. The browser/OS chooses the actual sound and can suppress it through its notification settings.
+
 ## WebSocket replay and fan-out
 
 The client tracks the largest ball sequence it has processed and connects to `/ws?matchId=demo&since=<seq>`. The server reads all persisted balls with `seq > since`, ordered ascending. It queues messages that arrive while replay is being read, removes queued ball messages already covered by replay, sends the replay first, then switches that socket to live delivery. The client filters any duplicate sequence as an additional guard.
 
-With one server, events are delivered to its connected sockets in process. With `REDIS_URL`, a Redis publisher and subscriber relay messages across server instances. Without Redis, each server polls MongoDB every 500 ms for newly stored balls and fans them out to its local sockets; chat, prediction, and leaderboard events remain process-local. MongoDB remains the durable source for missed-ball replay; Redis is the lower-latency relay for all event types. Configure one shared Redis URL and one shared JWT secret for every instance when cross-instance chat and prediction updates are required.
+With one server, events are delivered to its connected sockets in process. With `REDIS_URL`, a Redis publisher and subscriber relay messages across server instances. Without Redis, each server polls MongoDB every 500 ms for newly stored balls and fans them out to its local sockets; chat, poll, prediction, and leaderboard events remain process-local. MongoDB remains the durable source for missed-ball replay; Redis is the lower-latency relay for all event types. Configure one shared Redis URL and one shared JWT secret for every instance when cross-instance chat and prediction updates are required.
 
 ## MongoDB collections
 
@@ -53,10 +57,12 @@ The database name is fixed in `src/server.js` as `krikbuzz`.
 | `preds` | One user’s pick for a game, innings, and over plus points after settlement. A compound unique index prevents duplicate picks. |
 | `chat` | Public chat message fields with an `expiresAt` TTL index. Messages are also deleted at startup if they are older than 30 days. |
 | `summaries` | Summary text and three fact-derived highlights per completed innings. Old game summaries are pruned with old ball data. |
+| `fan-polls` | One current match-winner vote per user and game; updates replace that user's choice. |
+| `quiz-answers` | One answer per user, game, innings, and over, including correctness and points. Startup replaces the earlier one-per-game unique index when upgrading. |
 | `subscriptions` | Browser push subscription endpoints and keys, used for wicket notifications. |
 | `runtime` | Atomic ball sequence and simulator lease documents shared across app instances. |
 
-When the simulated game advances, the server prunes balls, predictions, and summaries older than the retained recent-game window. Chat retention is separate and lasts 30 days. MongoDB TTL deletion is asynchronous, so expiry is not guaranteed to happen at the exact expiration millisecond.
+When the simulated game advances, the server prunes balls, predictions, poll votes, quiz answers, and summaries older than the retained recent-game window. Chat retention is separate and lasts 30 days. MongoDB TTL deletion is asynchronous, so expiry is not guaranteed to happen at the exact expiration millisecond.
 
 ## API behavior
 
@@ -68,7 +74,13 @@ New signups receive the `fan` role. If both `ADMIN_EMAIL` and `ADMIN_PASSWORD` a
 
 ### Predictions and leaderboard
 
-The open prediction over is calculated from the current innings. A fan can submit one of `0-5`, `6-10`, or `11+` before that over starts. The server checks the requested innings and over against its current state and also relies on the unique MongoDB index to reject duplicates. Once an over ends, each prediction receives 10 points for the exact bucket, 3 for an adjacent bucket, and 0 otherwise. The leaderboard groups settled predictions by user and returns the top 20.
+The open prediction over is calculated from the current innings. A fan can submit one of `0-5`, `6-10`, or `11+` before that over starts. The server checks the requested innings and over against its current state and also relies on the unique MongoDB index to reject duplicates. Once an over ends, each prediction receives 10 points for the exact bucket, 3 for an adjacent bucket, and 0 otherwise. The Your Call leaderboard groups only settled prediction points by user and returns the top 20.
+
+The match winner poll accepts one vote per user and game; voters can change their choice. The over quiz is deterministic for a game, innings, and over, and the API validates that the submitted quiz still matches the currently open over. A unique index prevents repeat answers. Correct answers add five points to the fan's separate quiz total in the quiz card; quiz points do not affect the Your Call leaderboard.
+
+### Match insights
+
+Every simulated ball may include a generated pitch line/length and, when there is a shot, a generated shot zone/angle/distance. The client uses those fields for the wagon wheel and pitch map; they are illustrative simulator data. Bowling analysis is computed from stored deliveries, including legal balls, runs, wickets, dots, and boundaries. The timeline is derived from the stored ball sequence and records wickets, simulated reviews, batter and team milestones, and innings transitions.
 
 ### Chat and moderation
 

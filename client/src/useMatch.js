@@ -21,6 +21,7 @@ export function useMatch() {
   const [chat, setChat] = useState([]);
   const [ranks, setRanks] = useState([]);
   const [predictionUpdate, setPredictionUpdate] = useState(null);
+  const [fanPollUpdate, setFanPollUpdate] = useState(null);
   const [open, setOpen] = useState(null);
   const [status, setStatus] = useState('Loading match…');
 
@@ -106,6 +107,8 @@ export function useMatch() {
           setRanks(message.leaderboard);
         } else if (message.type === 'prediction') {
           setPredictionUpdate(message);
+        } else if (message.type === 'fan-poll') {
+          setFanPollUpdate(message);
         } else {
           setBalls((currentBalls) =>
             currentBalls.map((ball) =>
@@ -173,5 +176,5 @@ export function useMatch() {
     if (balls.length) localStorage.setItem('scorecard', JSON.stringify(balls));
   }, [balls]);
 
-  return { balls, chat, ranks, open, status, predictionUpdate };
+  return { balls, chat, ranks, open, status, predictionUpdate, fanPollUpdate };
 }

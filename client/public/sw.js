@@ -15,14 +15,42 @@ self.addEventListener('fetch', (event) => {
   }));
 });
 self.addEventListener('push', (event) => {
-  const message = event.data?.json?.() || {};
-  const title = message.title || 'Wicket!';
-  const options = {
-    body: message.body || 'A wicket has fallen in the live match.',
-    icon: '/icon.svg',
-    tag: message.tag || `wicket-${Date.now()}`,
-    renotify: true,
-    vibrate: [180, 90, 180],
-  };
-  event.waitUntil(self.registration.showNotification(title, options));
+  event.waitUntil((async () => {
+    let message = {};
+    try {
+      message = event.data?.json?.() || {};
+    } catch {
+      message = { body: event.data?.text?.() || 'A wicket has fallen in the live match.' };
+    }
+    const title = message.title || 'Wicket!';
+    let error = null;
+    try {
+      await self.registration.showNotification(title, {
+        body: message.body || 'A wicket has fallen in the live match.',
+        icon: '/icon.svg',
+        badge: '/icon.svg',
+        tag: message.tag || `wicket-${Date.now()}`,
+        renotify: message.kind !== 'test',
+        silent: false,
+        requireInteraction: true,
+        vibrate: [180, 90, 180],
+        data: { url: message.url || '/' },
+      });
+    } catch (reason) {
+      error = reason?.message || String(reason);
+      console.error('Could not display Krikbuzz push notification:', error);
+    }
+    const windows = await self.clients.matchAll({ type: 'window', includeUncontrolled: true });
+    for (const windowClient of windows) {
+      windowClient.postMessage({ type: 'wicket-push-status', kind: message.kind || 'wicket', shown: !error, error });
+    }
+  })());
+});
+self.addEventListener('notificationclick', (event) => {
+  event.notification.close();
+  const url = event.notification.data?.url || '/';
+  event.waitUntil(self.clients.matchAll({ type: 'window', includeUncontrolled: true }).then((windows) => {
+    const appWindow = windows.find((windowClient) => new URL(windowClient.url).origin === self.location.origin);
+    return appWindow ? appWindow.focus() : self.clients.openWindow(url);
+  }));
 });

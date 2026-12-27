@@ -68,6 +68,18 @@ export function WicketAlerts({ token }) {
     setText('');
     async function restoreSubscription() {
       try {
+        if (!('Notification' in window)) {
+          if (active) setText('This browser does not support notifications.');
+          return;
+        }
+        if (Notification.permission === 'denied') {
+          if (active) setText('Notifications are blocked in browser settings. Allow them, then enable alerts again.');
+          return;
+        }
+        if (Notification.permission !== 'granted') {
+          if (active) setText('Tap Enable and allow notifications in your browser.');
+          return;
+        }
         const { key } = await call('/api/push/key');
         if (!key) {
           if (active) setText('Alerts are not set up on this server.');
@@ -81,7 +93,7 @@ export function WicketAlerts({ token }) {
           return;
         }
         await call('/api/push/subscribe', subscription.toJSON(), token);
-        if (active) setText('Wicket alerts are on.');
+        if (active) setText('Wicket alerts are on. Sound follows your device settings.');
       } catch (error) {
         if (active && error.status) setText(error.message || 'Could not verify wicket alerts.');
       }
@@ -114,7 +126,7 @@ export function WicketAlerts({ token }) {
       }
       subscription ||= await registration.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: bytes });
       await call('/api/push/subscribe', subscription.toJSON(), token);
-      setText('Wicket alerts are on.');
+      setText('Wicket alerts are on. Sound follows your device settings.');
     } catch (error) {
       setText(error.message || 'Could not enable wicket alerts. Try again.');
     } finally {
@@ -148,21 +160,211 @@ export function WicketAlerts({ token }) {
     }
   }
 
-  const enabled = text === 'Wicket alerts are on.';
+  async function testAlert() {
+    if (busy) return;
+    setBusy(true);
+    setText('Wicket alerts are on. Sending a test alert…');
+    let timeoutId;
+    let onWorkerMessage;
+    const workerResult = new Promise((resolve) => {
+      onWorkerMessage = (event) => {
+        const message = event.data;
+        if (message?.type !== 'wicket-push-status' || message.kind !== 'test') return;
+        clearTimeout(timeoutId);
+        navigator.serviceWorker.removeEventListener('message', onWorkerMessage);
+        resolve(message);
+      };
+      navigator.serviceWorker.addEventListener('message', onWorkerMessage);
+      timeoutId = setTimeout(() => {
+        navigator.serviceWorker.removeEventListener('message', onWorkerMessage);
+        resolve(null);
+      }, 8000);
+    });
+    try {
+      const registration = await navigator.serviceWorker.ready;
+      const previous = await registration.getNotifications?.({ tag: 'krikbuzz-test' }) || [];
+      previous.forEach((notification) => notification.close());
+      await registration.showNotification('Krikbuzz test alert', {
+        body: 'This device can display Krikbuzz wicket alerts.',
+        icon: '/icon.svg',
+        badge: '/icon.svg',
+        tag: 'krikbuzz-test',
+        renotify: true,
+        silent: false,
+        requireInteraction: true,
+        vibrate: [180, 90, 180],
+        data: { url: '/' },
+      });
+      const result = await call('/api/push/test', {}, token);
+      const status = await workerResult;
+      setText(status?.shown
+        ? 'Wicket alerts are on. Device display and background push both responded.'
+        : status
+          ? `Wicket alerts are on. Browser could not show the alert: ${status.error}`
+          : `Wicket alerts are on. Device display worked; push service accepted ${result.accepted}/${result.total}, but this browser did not confirm background receipt.`);
+    } catch (error) {
+      clearTimeout(timeoutId);
+      navigator.serviceWorker.removeEventListener('message', onWorkerMessage);
+      setText(`Wicket alerts are on. Test failed: ${error.message}`);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  const enabled = text.startsWith('Wicket alerts are on.');
   const error = text && !busy && !enabled && text !== 'Wicket alerts are off.';
   return (
     <div className={`wicket-alert-card ${enabled ? 'alerts-enabled' : error ? 'alerts-error' : ''}`}>
       <span className="wicket-alert-icon" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M18 9a6 6 0 0 0-12 0c0 7-2.5 7-2.5 9h17C20.5 16 18 16 18 9ZM10 21h4"/></svg></span>
       <span className="wicket-alert-copy"><b>Wicket alerts</b><small>{text || 'Get a heads-up when the stumps fall.'}</small></span>
-      <button
-        type="button"
-        className={enabled ? 'wicket-alert-disable' : ''}
-        onClick={enabled ? disable : enable}
-        disabled={busy}
-        aria-label={busy ? 'Updating wicket alerts' : enabled ? 'Turn off wicket alerts' : 'Get wicket alerts'}
-      >
-        {busy ? <span className="alert-spinner"/> : enabled ? 'Turn off' : 'Enable'}
-      </button>
+      <div className="wicket-alert-actions">
+        {enabled && <button type="button" className="wicket-alert-test" onClick={testAlert} disabled={busy}>Test</button>}
+        <button
+          type="button"
+          className={enabled ? 'wicket-alert-disable' : ''}
+          onClick={enabled ? disable : enable}
+          disabled={busy}
+          aria-label={busy ? 'Updating wicket alerts' : enabled ? 'Turn off wicket alerts' : 'Get wicket alerts'}
+        >
+          {busy ? <span className="alert-spinner"/> : enabled ? 'Turn off' : 'Enable'}
+        </button>
+      </div>
     </div>
+  );
+}
+
+export function FanPollQuiz({ token, game = 1, innings = 1, over = 1, pollUpdate, onLogin }) {
+  const [poll, setPoll] = useState(null);
+  const [quiz, setQuiz] = useState(null);
+  const [busy, setBusy] = useState(false);
+  const [message, setMessage] = useState('');
+
+  useEffect(() => {
+    if (!token) {
+      setPoll(null);
+      setQuiz(null);
+      return undefined;
+    }
+    let active = true;
+    setQuiz(null);
+    setMessage('');
+    Promise.all([
+      call(`${api}fan-poll`, undefined, token),
+      call(`${api}quiz`, undefined, token),
+    ]).then(([nextPoll, nextQuiz]) => {
+      if (!active) return;
+      setPoll(nextPoll);
+      setQuiz(nextQuiz);
+    }).catch(() => {
+      if (active) setMessage('Fan poll and quiz are temporarily unavailable.');
+    });
+    return () => { active = false; };
+  }, [token, game, innings, over]);
+
+  useEffect(() => {
+    if (!poll || pollUpdate?.game !== poll.game) return;
+    setPoll((current) => current
+      ? { ...current, counts: pollUpdate.counts, total: pollUpdate.total }
+      : current);
+  }, [pollUpdate, poll?.game]);
+
+  async function vote(choice) {
+    if (!token) {
+      onLogin?.();
+      return;
+    }
+    if (busy) return;
+    setBusy(true);
+    setMessage('');
+    try {
+      setPoll(await call(`${api}fan-poll`, { choice }, token));
+    } catch (error) {
+      setMessage(error.status === 401 ? 'Please sign in again to vote.' : error.message);
+      if (error.status === 401) onLogin?.();
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function answer(choice) {
+    if (!token) {
+      onLogin?.();
+      return;
+    }
+    if (busy || quiz?.result) return;
+    setBusy(true);
+    setMessage('');
+    try {
+      const result = await call(`${api}quiz`, { game, innings, over, choice }, token);
+      setQuiz((current) => current
+        ? { ...current, totalPoints: result.totalPoints ?? current.totalPoints, result }
+        : current);
+    } catch (error) {
+      setMessage(error.status === 401 ? 'Please sign in again to play.' : error.message);
+      if (error.status === 401) onLogin?.();
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <section className="fan-games" aria-label="Fan poll and match quiz">
+      <span className="eyebrow">JOIN THE CROWD</span>
+      <div className="fan-game-block">
+        <div className="fan-game-heading"><h2>Fan poll</h2><span>GAME {game}</span></div>
+        <p className="fan-game-question">Who will win this match?</p>
+        {token && poll ? (
+          <>
+            <div className="fan-poll-options">
+              {poll.choices.map((choice) => {
+                const percent = poll.total ? Math.round(poll.counts[choice] / poll.total * 100) : 0;
+                return (
+                  <button
+                    key={choice}
+                    type="button"
+                    className={poll.userChoice === choice ? 'fan-poll-choice selected' : 'fan-poll-choice'}
+                    aria-pressed={poll.userChoice === choice}
+                    disabled={busy}
+                    onClick={() => vote(choice)}
+                  >
+                    <span>{choice}</span><b>{percent}%</b>
+                    <i style={{ width: `${percent}%` }} />
+                  </button>
+                );
+              })}
+            </div>
+            <small className="fan-game-note">{poll.total} vote{poll.total === 1 ? '' : 's'} · You can change your pick.</small>
+          </>
+        ) : token ? <p className="fan-game-note">Loading poll…</p> : <button className="fan-game-login" type="button" onClick={onLogin}>Sign in to vote</button>}
+      </div>
+
+      <div className="fan-game-block fan-quiz-block">
+        <div className="fan-game-heading"><h2>Quick quiz</h2><span>INN {innings} · OVER {over} · +5 PTS</span></div>
+        {token && quiz ? (
+          <>
+            <div className="fan-quiz-total"><span>Your quiz points</span><strong>{quiz.totalPoints || 0} pts</strong></div>
+            <p className="fan-game-question">{quiz.question}</p>
+            <div className="fan-quiz-options">
+              {quiz.choices.map((choice) => (
+                <button
+                  key={choice}
+                  type="button"
+                  aria-pressed={quiz.result?.choice === choice}
+                  disabled={busy || Boolean(quiz.result)}
+                  className={quiz.result?.choice === choice ? 'selected' : ''}
+                  onClick={() => answer(choice)}
+                >{choice}</button>
+              ))}
+            </div>
+            {quiz.result && <p className={quiz.result.correct ? 'quiz-result correct' : 'quiz-result'} role="status">
+              {quiz.result.correct
+                ? `Correct! +${quiz.result.points} quiz points 🎉`
+                : `Answer: ${quiz.result.correctAnswer}. Try the next over!`}
+            </p>}
+          </>
+        ) : token ? <p className="fan-game-note">Loading quiz…</p> : <button className="fan-game-login" type="button" onClick={onLogin}>Sign in to play</button>}
+      </div>
+      {message && <p className="fan-game-message" role="alert">{message}</p>}
+    </section>
   );
 }
