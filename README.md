@@ -57,7 +57,8 @@ The API and WebSocket server use port `3000`; Vite serves the client on `http://
 ### Build and run as one server
 
 ```powershell
-npm run build
+npm run build    
+
 npm start
 ```
 
